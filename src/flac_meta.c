@@ -6,6 +6,7 @@
  * (last-block flag and type, 24-bit big-endian length). STREAMINFO must be
  * the first block and is always 34 bytes.
  */
+#include <stdbool.h>
 #include <string.h>
 
 #include "flac_meta.h"
@@ -16,6 +17,8 @@
 #define STREAMINFO_TYPE     0
 #define STREAMINFO_SIZE     34
 #define VORBIS_COMMENT_TYPE 4
+#define PICTURE_TYPE        6
+#define FRONT_COVER         3
 #define MAX_BLOCKS          128     /* give up on longer metadata chains */
 #define MAX_KEY_LEN         16      /* longer keys are none of ours */
 
@@ -212,15 +215,81 @@ static void parse_comments(Window *w, uint32_t p, uint32_t end, FlacTags *tags,
     }
 }
 
-FlacStatus flac_read_tags(FlacReadFn read, void *ctx, const FlacStreamInfo *info,
-                          uint8_t *window, uint32_t window_size, FlacTags *tags)
+static uint32_t be32(const uint8_t *p)
+{
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+}
+
+static bool mime_is_jpeg(const uint8_t *mime, uint32_t len)
+{
+    static const char *const k_types[] = { "IMAGE/JPEG", "IMAGE/JPG" };
+    for (uint32_t k = 0; k < sizeof(k_types) / sizeof(k_types[0]); k++) {
+        const char *t = k_types[k];
+        uint32_t i = 0;
+        while (i < len && t[i] && to_upper(mime[i]) == t[i])
+            i++;
+        if (i == len && t[i] == '\0')
+            return true;
+    }
+    return false;
+}
+
+/*
+ * PICTURE, big-endian: type, MIME length, MIME, description length,
+ * description, width, height, depth, colours, data length, data. Keeps it
+ * in `best` if it is a JPEG and better than what `best` holds.
+ */
+static void parse_picture(Window *w, uint32_t p, uint32_t end, FlacPicture *best)
+{
+    if (end - p < 8)
+        return;
+    const uint8_t *b = window_get(w, p, 8);
+    if (!b)
+        return;
+    uint32_t type = be32(b), mime_len = be32(b + 4);
+    p += 8;
+    if (mime_len > 32 || end - p < mime_len + 4)
+        return;
+    const uint8_t *mime = window_get(w, p, mime_len + 4);
+    if (!mime || !mime_is_jpeg(mime, mime_len))
+        return;
+    uint32_t desc_len = be32(mime + mime_len);
+    p += mime_len + 4;
+    if (desc_len > end - p || end - p - desc_len < 20)
+        return;
+    p += desc_len;
+    b = window_get(w, p, 20);       /* width, height, depth, colours, length */
+    if (!b)
+        return;
+    uint32_t len = be32(b + 16);
+    p += 20;
+    if (len == 0 || len > end - p)
+        return;
+
+    bool better = best->length == 0 || (type == FRONT_COVER && best->type != FRONT_COVER);
+    if (better) {
+        best->offset = p;
+        best->length = len;
+        best->type = type;
+    }
+}
+
+FlacStatus flac_read_metadata(FlacReadFn read, void *ctx, const FlacStreamInfo *info,
+                              uint8_t *window, uint32_t window_size, FlacTags *tags,
+                              FlacPicture *picture)
 {
     Window w = { read, ctx, window, window_size, 0, 0 };
+    FlacPicture unused;
+    if (!picture)
+        picture = &unused;
     memset(tags, 0, sizeof(*tags));
+    memset(picture, 0, sizeof(*picture));
     if (window_size < FLAC_TAG_MAX + 1)
         return FLAC_ERR_IO;
 
     /* Walk the metadata blocks after STREAMINFO. */
+    char year[FLAC_TAG_MAX + 1] = "";
+    bool have_comments = false;
     uint32_t p = info->stream_offset + FLAC_MARKER_SIZE;
     for (int blk = 0; blk < MAX_BLOCKS; blk++) {
         const uint8_t *h = window_get(&w, p, BLOCK_HEADER_SIZE);
@@ -230,16 +299,18 @@ FlacStatus flac_read_tags(FlacReadFn read, void *ctx, const FlacStreamInfo *info
         int last = h[0] & 0x80;
         uint32_t len = ((uint32_t)h[1] << 16) | ((uint32_t)h[2] << 8) | h[3];
         p += BLOCK_HEADER_SIZE;
-        if (type == VORBIS_COMMENT_TYPE) {
-            char year[FLAC_TAG_MAX + 1] = "";
+        if (type == VORBIS_COMMENT_TYPE && !have_comments) {
             parse_comments(&w, p, p + len, tags, year);
-            if (tags->value[FLAC_TAG_DATE][0] == '\0')
-                memcpy(tags->value[FLAC_TAG_DATE], year, sizeof(year));
-            return FLAC_OK;
+            have_comments = true;
+        } else if (type == PICTURE_TYPE) {
+            parse_picture(&w, p, p + len, picture);
         }
         if (last)
             break;
         p += len;
     }
+
+    if (tags->value[FLAC_TAG_DATE][0] == '\0')
+        memcpy(tags->value[FLAC_TAG_DATE], year, sizeof(year));
     return FLAC_OK;
 }

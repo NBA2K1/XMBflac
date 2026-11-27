@@ -4,8 +4,8 @@ FLAC playback for the PSP XMB music player, as a plugin for the ARK-4 custom
 firmware (PSP firmware 6.60/6.61).
 
 > **Status:** work in progress. FLAC files show up in *Music → Memory Stick*
-> with their title, artist, album and real duration, and play with pause and
-> seeking. Cover art is not shown yet.
+> with their title, artist, album, cover art, real duration, play
+> with pause and seeking.
 
 ## How it works
 
@@ -33,6 +33,28 @@ and genre. The XMB reads them as Latin-1, so other characters are replaced
 by an ASCII look-alike or `?`. The header always has the same size (2 KiB,
 padded with a `JUNK` chunk), so listing a folder only reads each file's
 STREAMINFO and never its tags.
+
+### Cover art
+
+The XMB only looks for cover art in MP3, MP4 and WMA files, and limits
+images to 720×720. XMBflac patches its `music_browser` and
+`content_browser` modules as they load:
+
+- the image limit goes up to 1536×1536, enough for store covers;
+- the folder view and the WAV track class are taught to load a cover for
+  WAV tracks, as they do for MP3.
+
+Because the XMB does not say which file it wants the folder cover of, the
+cover always sits at the same place in the virtual WAV, in a 2.5 MiB slot
+inside a `JUNK` chunk: the embedded JPEG (preferably the front cover),
+followed by zeros, which the XMB does not read past the image's end.
+Baseline JPEGs only.
+
+Each group of patches first checks that the XMB's original instructions
+are the expected ones, and changes nothing otherwise. They are made for
+firmware 6.60/6.61.
+
+### Audio
 
 The audio is decoded on the fly with [dr_flac](third_party/dr_flac) when the
 XMB reads it: a byte offset in the WAV maps directly to a sample in the FLAC.
@@ -98,6 +120,9 @@ make test               # host unit tests (no PSP toolchain needed)
 | `src/wav.c` | Virtual WAV layout and header, with the tags |
 | `src/path.c` | `.flac` ↔ `.wav` name mapping |
 | `src/hook.c` | Inline function hooks |
+| `src/xmb_patch.c`, `src/xmb_cover.c` | Checked XMB patches, applied as its modules load |
+| `src/xmb_tramp.c`, `src/mips.h` | Trampoline code for the patches, and a small MIPS encoder |
+| `src/cover.c`, `src/jpeg.c` | The cover slot: JPEG checks and layout |
 | `src/log.c` | Debug logger |
 | `src/sysctrl.h`, `src/sysctrl_imports.S` | The ARK-4 functions used |
 | `tests/` | Host tests for the code that does not call the PSP firmware; the decoder tests need `ffmpeg` |

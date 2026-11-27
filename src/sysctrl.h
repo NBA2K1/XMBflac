@@ -8,6 +8,7 @@
 #ifndef XMBFLAC_SYSCTRL_H
 #define XMBFLAC_SYSCTRL_H
 
+#include <psploadcore.h>
 #include <psptypes.h>
 
 /* Address of an exported function, or 0 if the module or NID is not found. */
@@ -15,5 +16,12 @@ u32 sctrlHENFindFunction(const char *module_name, const char *library_name, u32 
 
 /* Writes back the data cache and invalidates the instruction cache. */
 void sctrlFlushCache(void);
+
+/* Called for every module after it is loaded and relocated, before its
+ * module_start runs. Handlers chain: call the previous one. */
+typedef int (*STMOD_HANDLER)(SceModule *module);
+
+/* Installs `handler`; returns the previous one (may be NULL). */
+STMOD_HANDLER sctrlHENSetStartModuleHandler(STMOD_HANDLER handler);
 
 #endif /* XMBFLAC_SYSCTRL_H */

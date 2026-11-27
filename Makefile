@@ -44,7 +44,8 @@ DIST   := build/dist
 
 SRCS_common  := src/main.c src/io_hooks.c src/vfile.c src/hook.c src/kstack.c \
                 src/mem.c src/flac_meta.c src/flac_decoder.c src/drflac_impl.c \
-                src/wav.c src/path.c
+                src/wav.c src/path.c src/jpeg.c src/cover.c src/xmb_patch.c src/xmb_cover.c \
+                src/xmb_tramp.c
 SRCS_debug   := src/log.c
 SRCS_release :=
 SRCS := $(SRCS_common) $(SRCS_$(VARIANT))

@@ -41,5 +41,7 @@ extern int g_test_failures;
 void test_path(void);
 void test_flac_meta(void);
 void test_wav(void);
+void test_cover(void);
+void test_xmb(void);
 
 #endif /* XMBFLAC_TEST_H */

@@ -108,7 +108,7 @@ static FlacStatus tags_of(FlacFixture *f, const char *const *comments, uint32_t 
     if (comments)
         fixture_add_block(f, VORBIS_TYPE, body, vorbis_comment(body, comments));
     CHECK_EQ(flac_read_streaminfo(fixture_read, f, &info), FLAC_OK);
-    return flac_read_tags(fixture_read, f, &info, window, window_size, tags);
+    return flac_read_metadata(fixture_read, f, &info, window, window_size, tags, NULL);
 }
 
 static void tags_basic(void)
@@ -214,6 +214,66 @@ static void tags_damaged(void)
     CHECK_STR(t.value[FLAC_TAG_ARTIST], "");
 }
 
+/* --------------------------------------------------------------- picture */
+
+/* A PICTURE block body; returns its length. The image data are `len`
+ * bytes of 0xAB. */
+static uint32_t picture_block(uint8_t *out, uint32_t type, const char *mime, uint32_t len)
+{
+    uint8_t *p = out;
+    uint32_t ml = (uint32_t)strlen(mime);
+    const uint32_t fields[] = { type, ml };
+    for (int i = 0; i < 2; i++, p += 4)
+        p[0] = fields[i] >> 24, p[1] = fields[i] >> 16, p[2] = fields[i] >> 8, p[3] = fields[i];
+    memcpy(p, mime, ml);
+    p += ml;
+    memset(p, 0, 4 + 16);               /* empty description, 0x0 size */
+    p += 4 + 16;
+    p[0] = len >> 24, p[1] = len >> 16, p[2] = len >> 8, p[3] = len;
+    p += 4;
+    memset(p, 0xAB, len);
+    return (uint32_t)(p + len - out);
+}
+
+static void pictures(void)
+{
+    FlacFixture f;
+    FlacStreamInfo info;
+    FlacTags t;
+    FlacPicture pic;
+    uint8_t body[4096], window[4096];
+
+    /* A PNG, then a JPEG back cover, then the JPEG front cover: the front
+     * cover wins, whatever the order. */
+    fixture_build(&f, 44100, 2, 16, 1000, 0, 0);
+    fixture_add_block(&f, 6, body, picture_block(body, 3, "image/png", 100));
+    fixture_add_block(&f, 6, body, picture_block(body, 4, "image/jpeg", 200));
+    uint32_t front_at = f.size;
+    fixture_add_block(&f, 6, body, picture_block(body, 3, "IMAGE/JPG", 300));
+    static const char *const c[] = { "TITLE=x", NULL };
+    fixture_add_block(&f, 4, body, vorbis_comment(body, c));
+
+    CHECK_EQ(flac_read_streaminfo(fixture_read, &f, &info), FLAC_OK);
+    CHECK_EQ(flac_read_metadata(fixture_read, &f, &info, window, sizeof(window), &t, &pic),
+             FLAC_OK);
+    CHECK_EQ(pic.length, 300);
+    CHECK_EQ(pic.type, 3);
+    CHECK_EQ(pic.offset, front_at + 4 + 8 + 9 + 4 + 16 + 4);
+    CHECK_EQ(f.data[pic.offset], 0xAB);
+    CHECK_STR(t.value[FLAC_TAG_TITLE], "x");
+
+    /* Only a back cover: taken. A data length past the block: ignored. */
+    fixture_build(&f, 44100, 2, 16, 1000, 0, 0);
+    fixture_add_block(&f, 6, body, picture_block(body, 4, "image/jpeg", 50));
+    uint32_t len = picture_block(body, 3, "image/jpeg", 60);
+    body[len - 60 - 1] = 0xFF;          /* data length -> 0x..FF, too big */
+    fixture_add_block(&f, 6, body, len);
+    CHECK_EQ(flac_read_metadata(fixture_read, &f, &info, window, sizeof(window), &t, &pic),
+             FLAC_OK);
+    CHECK_EQ(pic.length, 50);
+    CHECK_EQ(pic.type, 4);
+}
+
 void test_flac_meta(void)
 {
     plain();
@@ -225,4 +285,5 @@ void test_flac_meta(void)
     tags_layout();
     tags_values();
     tags_damaged();
+    pictures();
 }

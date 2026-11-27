@@ -50,14 +50,23 @@ typedef struct {
     char value[FLAC_TAG_COUNT][FLAC_TAG_MAX + 1];
 } FlacTags;
 
+/* An embedded JPEG picture (PICTURE block), as declared by the file. */
+typedef struct {
+    uint32_t offset;                /* of the image data in the file */
+    uint32_t length;                /* 0: none */
+    uint32_t type;                  /* 3 = front cover */
+} FlacPicture;
+
 /*
- * Reads the tags of the VORBIS_COMMENT block, if any. `window` (at least
+ * Reads the metadata blocks after STREAMINFO: the tags of the
+ * VORBIS_COMMENT block and the best JPEG picture (the front cover if there
+ * is one, else the first). `picture` may be NULL. `window` (at least
  * FLAC_TAG_MAX + 1 bytes; a few KiB keeps it to one or two reads) buffers
- * the reads, so
- * the block can be of any size. A file without the block gives FLAC_OK
- * and empty tags; a damaged block gives the tags read before the damage.
+ * the reads, so blocks can be of any size. Missing blocks give empty
+ * results; a damaged block gives what was read before the damage.
  */
-FlacStatus flac_read_tags(FlacReadFn read, void *ctx, const FlacStreamInfo *info,
-                          uint8_t *window, uint32_t window_size, FlacTags *tags);
+FlacStatus flac_read_metadata(FlacReadFn read, void *ctx, const FlacStreamInfo *info,
+                              uint8_t *window, uint32_t window_size, FlacTags *tags,
+                              FlacPicture *picture);
 
 #endif /* XMBFLAC_FLAC_META_H */

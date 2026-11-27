@@ -36,15 +36,15 @@ WavStatus wav_layout_for(const FlacStreamInfo *flac, WavLayout *layout)
 
     uint32_t block_align = flac->channels * (WAV_BITS_PER_SAMPLE / 8);
     uint64_t data_size = flac->total_samples * block_align;
-    if (data_size > UINT32_MAX - WAV_HEADER_SIZE)
+    if (data_size > UINT32_MAX - WAV_DATA_OFFSET)
         return WAV_ERR_TOO_LARGE;
 
     layout->sample_rate = flac->sample_rate;
     layout->channels = flac->channels;
     layout->frames = (uint32_t)flac->total_samples;
-    layout->data_offset = WAV_HEADER_SIZE;
+    layout->data_offset = WAV_DATA_OFFSET;
     layout->data_size = (uint32_t)data_size;
-    layout->file_size = WAV_HEADER_SIZE + (uint32_t)data_size;
+    layout->file_size = WAV_DATA_OFFSET + (uint32_t)data_size;
     return WAV_OK;
 }
 
@@ -190,9 +190,9 @@ static uint8_t *put_list(uint8_t *p, const FlacTags *tags)
     return q;
 }
 
-/* RIFF and fmt headers, the largest possible LIST, JUNK and data headers. */
+/* RIFF and fmt headers, the largest possible LIST and the JUNK header. */
 _Static_assert(12 + 24 + 12 + FLAC_TAG_COUNT * (RIFF_CHUNK_HEADER + INFO_TEXT_MAX + 1) +
-               RIFF_CHUNK_HEADER * 2 <= WAV_HEADER_SIZE,
+               RIFF_CHUNK_HEADER <= WAV_HEADER_SIZE,
                "WAV_HEADER_SIZE too small for the tags");
 
 void wav_write_header(const WavLayout *layout, const FlacTags *tags,
@@ -216,13 +216,15 @@ void wav_write_header(const WavLayout *layout, const FlacTags *tags,
 
     p = put_list(p, tags);
 
-    /* JUNK fills the rest, up to the "data" header that ends the block. */
-    uint8_t *data = out + WAV_HEADER_SIZE - RIFF_CHUNK_HEADER;
-    uint32_t junk = (uint32_t)(data - p) - RIFF_CHUNK_HEADER;
+    /* JUNK runs from here over the cover slot, up to the "data" header. */
+    uint32_t junk_data = (uint32_t)(p - out) + RIFF_CHUNK_HEADER;
     put_tag(p, "JUNK");
-    put_le32(p + 4, junk);
-    memset(p + RIFF_CHUNK_HEADER, 0, junk);
+    put_le32(p + 4, WAV_DATA_HEADER_OFFSET - junk_data);
+    memset(out + junk_data, 0, WAV_HEADER_SIZE - junk_data);
+}
 
-    put_tag(data, "data");
-    put_le32(data + 4, layout->data_size);
+void wav_write_data_header(const WavLayout *layout, uint8_t out[WAV_DATA_HEADER_SIZE])
+{
+    put_tag(out, "data");
+    put_le32(out + 4, layout->data_size);
 }

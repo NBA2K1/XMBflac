@@ -11,6 +11,8 @@ int main(void)
     test_path();
     test_flac_meta();
     test_wav();
+    test_cover();
+    test_xmb();
 
     if (g_test_failures) {
         fprintf(stderr, "%d check(s) failed\n", g_test_failures);

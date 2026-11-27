@@ -7,14 +7,16 @@
  * listing, so VFILE_MAX leaves plenty of room.
  *
  * The decoder is created on the first read of audio data and freed on close.
- * The XMB's 16 KiB header read while listing a folder already reaches the
- * audio, so listing pays for one decoder open per file. Decoding runs on
+ * While listing a folder the XMB also reads the start of the audio, so
+ * listing pays for one decoder open per file. Decoding runs on
  * an extended kernel stack (kstack.h), with the lock held: the PSP has one
  * core, so serialising reads costs nothing, and the XMB's prefetch threads
  * share fds anyway.
  *
- * Opening also runs on the extended stack: it reads the tags, through a
- * 4 KiB window, to build the header.
+ * Opening also runs on the extended stack: it reads the tags and the
+ * picture's headers, through a 4 KiB window, to build the header and the
+ * cover slot. The cover bytes themselves are read from the FLAC when the
+ * XMB reads the slot, 64 KiB at a time.
  */
 #define LOG_TAG "vfile"
 
@@ -22,19 +24,21 @@
 #include <pspiofilemgr.h>
 #include <string.h>
 
+#include "cover.h"
 #include "flac_decoder.h"
 #include "flac_meta.h"
 #include "kernel_util.h"
 #include "kstack.h"
 #include "log.h"
+#include "mem.h"
 #include "vfile.h"
 
 #define VFILE_MAX   8
 #define FD_FREE     (-1)
 #define FD_RESERVED (-2)            /* being set up by vfile_open */
 
-/* Window for reading the tags while opening. */
-#define TAG_WINDOW_SIZE 4096
+/* Window for reading the metadata while opening. */
+#define META_WINDOW_SIZE 4096
 
 /* A read of 64 KiB holds ~370 ms of 44.1 kHz stereo audio; warn well
  * before decoding gets close to that. Only sequential reads are checked:
@@ -51,6 +55,8 @@ typedef struct {
     u32 pos;
     WavLayout layout;
     u8 header[WAV_HEADER_SIZE];
+    u8 data_header[WAV_DATA_HEADER_SIZE];
+    Cover cover;
     FdReader reader;                /* the decoder's I/O context */
     FlacDecoder *decoder;           /* NULL until the first audio read */
     bool decoder_failed;
@@ -156,7 +162,8 @@ typedef struct {
     const char *path;
 } OpenJob;
 
-/* On the extended stack, k1 = 0: layout, tags and header of a reserved slot. */
+/* On the extended stack, k1 = 0: layout, headers and cover of a reserved
+ * slot. */
 static int open_job(void *arg)
 {
     OpenJob *job = arg;
@@ -167,17 +174,22 @@ static int open_job(void *arg)
         return -1;
 
     FdReader reader = { g_io, job->fd };
-    u8 window[TAG_WINDOW_SIZE];
+    u8 window[META_WINDOW_SIZE];
     FlacTags tags;
-    FlacStatus ts = flac_read_tags(read_at, &reader, &info, window, sizeof(window), &tags);
-    if (ts != FLAC_OK)
-        LOG_W("cannot read tags (%d): %s", ts, job->path);
+    FlacPicture picture;
+    FlacStatus ms = flac_read_metadata(read_at, &reader, &info, window, sizeof(window), &tags,
+                                       &picture);
+    if (ms != FLAC_OK)
+        LOG_W("cannot read metadata (%d): %s", ms, job->path);
     wav_write_header(&v->layout, &tags, v->header);
+    wav_write_data_header(&v->layout, v->data_header);
+    if (!cover_prepare(read_at, &reader, &picture, WAV_COVER_SLOT, &v->cover) && picture.length)
+        LOG_D("cover not usable (%u bytes): %s", (unsigned)picture.length, job->path);
 
-    LOG_I("open fd %08X: %u Hz, %u ch, %u s, \"%s\": %s", (unsigned)job->fd,
+    LOG_I("open fd %08X: %u Hz, %u ch, %u s, \"%s\", cover %ux%u: %s", (unsigned)job->fd,
           (unsigned)v->layout.sample_rate, (unsigned)v->layout.channels,
           (unsigned)(v->layout.frames / v->layout.sample_rate), tags.value[FLAC_TAG_TITLE],
-          job->path);
+          (unsigned)v->cover.width, (unsigned)v->cover.height, job->path);
     return 0;
 }
 
@@ -284,7 +296,89 @@ static void read_pcm(VFile *v, u8 *dst, u32 offset, u32 len)
               (unsigned)(offset / (v->layout.sample_rate * v->layout.channels * 2)));
 }
 
-/* Header bytes, then the decoded audio. */
+/* ------------------------------------------------------------ cover read */
+
+/*
+ * The XMB reads the cover slot 8 KiB at a time, each read a seek and an
+ * unaligned read on the Memory Stick. One aligned 64 KiB read ahead serves
+ * eight of them. A single buffer is enough: the XMB loads one cover at a
+ * time, and the lock is held. It belongs to the file it holds data of and
+ * is freed when that file is closed.
+ */
+#define READ_AHEAD_SIZE 0x10000
+
+/* The XMB reads the first 16 KiB of every file it lists: keep that read
+ * off the JPEG, so listing reads nothing from the FLAC for it. */
+_Static_assert(WAV_COVER_OFFSET + COVER_LEAD == 0x4000, "cover lead");
+
+static struct {
+    const VFile *owner;
+    u32 offset, length;             /* the part of the FLAC it holds */
+    u8 *data;
+} g_ahead;
+
+/* FlacReadFn for the cover bytes, over g_ahead. Lock held, k1 = 0. */
+static int read_ahead(void *ctx, uint32_t offset, void *buf, uint32_t len)
+{
+    VFile *v = ctx;
+    if (!g_ahead.data && !(g_ahead.data = mem_alloc(READ_AHEAD_SIZE)))
+        return read_at(&v->reader, offset, buf, len);
+
+    u8 *out = buf;
+    u32 done = 0;
+    while (done < len) {
+        u32 at = offset + done;
+        if (g_ahead.owner != v || at < g_ahead.offset ||
+            at - g_ahead.offset >= g_ahead.length) {
+            u32 base = at & ~(u32)(READ_AHEAD_SIZE - 1);
+            int r = read_at(&v->reader, base, g_ahead.data, READ_AHEAD_SIZE);
+            g_ahead.owner = v;
+            g_ahead.offset = base;
+            g_ahead.length = r > 0 ? (u32)r : 0;
+            if (at - base >= g_ahead.length)
+                break;                  /* error or end of file */
+        }
+        u32 n = g_ahead.length - (at - g_ahead.offset);
+        n = n < len - done ? n : len - done;
+        memcpy(out + done, g_ahead.data + (at - g_ahead.offset), n);
+        done += n;
+    }
+    return (int)done;
+}
+
+/* Lock held. */
+static void read_ahead_release(const VFile *v)
+{
+    if (g_ahead.owner != v)
+        return;
+    mem_free(g_ahead.data);
+    g_ahead.data = NULL;
+    g_ahead.owner = NULL;
+}
+
+/* Lock held, k1 = 0. One region of the file (see wav.h) at a time. */
+static u32 read_region(VFile *v, u32 pos, u8 *dst, u32 len)
+{
+    u32 n;
+    if (pos < WAV_COVER_OFFSET) {
+        n = WAV_COVER_OFFSET - pos;
+        n = n < len ? n : len;
+        memcpy(dst, v->header + pos, n);
+    } else if (pos < WAV_DATA_HEADER_OFFSET) {
+        n = WAV_DATA_HEADER_OFFSET - pos;
+        n = n < len ? n : len;
+        cover_read(&v->cover, pos - WAV_COVER_OFFSET, dst, n, read_ahead, v);
+    } else if (pos < WAV_DATA_OFFSET) {
+        n = WAV_DATA_OFFSET - pos;
+        n = n < len ? n : len;
+        memcpy(dst, v->data_header + (pos - WAV_DATA_HEADER_OFFSET), n);
+    } else {
+        n = len;
+        read_pcm(v, dst, pos - WAV_DATA_OFFSET, n);
+    }
+    return n;
+}
+
 int vfile_read(SceUID fd, void *buf, u32 len)
 {
     lock();
@@ -296,24 +390,19 @@ int vfile_read(SceUID fd, void *buf, u32 len)
 
     u32 size = v->layout.file_size;
     u32 pos = v->pos;
-    u32 n = pos < size ? size - pos : 0;
-    if (n > len)
-        n = len;
+    u32 total = pos < size ? size - pos : 0;
+    if (total > len)
+        total = len;
 
+    u32 k1 = k1_enter_kernel();
     u8 *out = buf;
-    u32 head = 0;
-    if (pos < WAV_HEADER_SIZE) {
-        head = WAV_HEADER_SIZE - pos;
-        if (head > n)
-            head = n;
-        memcpy(out, v->header + pos, head);
-    }
-    if (n > head)
-        read_pcm(v, out + head, pos + head - v->layout.data_offset, n - head);
-    v->pos = pos + n;
+    for (u32 done = 0; done < total;)
+        done += read_region(v, pos + done, out + done, total - done);
+    k1_restore(k1);
+    v->pos = pos + total;
 
     unlock();
-    return (int)n;
+    return (int)total;
 }
 
 SceOff vfile_lseek(SceUID fd, SceOff offset, int whence)
@@ -357,6 +446,7 @@ int vfile_close(SceUID fd)
         read_us = v->read_us;
         max_read_us = v->max_read_us;
         v->decoder = NULL;
+        read_ahead_release(v);
         v->fd = FD_FREE;                /* freed before the fd can be reused */
     }
     unlock();

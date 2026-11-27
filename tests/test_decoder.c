@@ -18,9 +18,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "cover.h"
 #include "flac_decoder.h"
 #include "flac_meta.h"
 #include "test.h"
+#include "wav.h"
 
 int g_test_failures;
 
@@ -267,6 +269,53 @@ static void run_case(const Case *c, const char *dir)
     free(pcm.data);
 }
 
+/* A real JPEG from ffmpeg, followed by the slot's zeros, must decode to
+ * the same pixels as the original. */
+static void check_cover(const char *dir)
+{
+    char jpg[512], slot_path[512], cmd[1600];
+    snprintf(jpg, sizeof(jpg), "%s/cover.jpg", dir);
+    snprintf(slot_path, sizeof(slot_path), "%s/cover_slot.jpg", dir);
+    printf("cover: 1500x1500 JPEG in a %u-byte slot\n", (unsigned)WAV_COVER_SLOT);
+
+    snprintf(cmd, sizeof(cmd),
+             "ffmpeg -v error -y -f lavfi -i testsrc2=size=1500x1500 -frames:v 1 -q:v 3 '%s'", jpg);
+    Buffer img = { NULL, 0, 0 };
+    if (system(cmd) == 0)
+        img = load(jpg);
+    CHECK(img.size > 0);
+    if (!img.size)
+        return;
+
+    FlacPicture pic = { 0, img.size, 3 };
+    Cover cover;
+    CHECK(cover_prepare(memory_read, &img, &pic, WAV_COVER_SLOT, &cover));
+    CHECK_EQ(cover.width, 1500);
+    uint8_t *slot = malloc(WAV_COVER_SLOT);
+    cover_read(&cover, 0, slot, WAV_COVER_SLOT, memory_read, &img);
+    FILE *f = fopen(slot_path, "wb");
+    fwrite(slot, 1, WAV_COVER_SLOT, f);
+    fclose(f);
+    free(slot);
+    free(img.data);
+
+    /* Same decoded pixels (ffmpeg's md5 muxer), without errors. */
+    char a[64] = "", b[64] = "";
+    const char *paths[2] = { jpg, slot_path };
+    char *sums[2] = { a, b };
+    for (int i = 0; i < 2; i++) {
+        snprintf(cmd, sizeof(cmd), "ffmpeg -v error -xerror -i '%s' -f md5 - 2>&1", paths[i]);
+        FILE *p = popen(cmd, "r");
+        if (p) {
+            if (!fgets(sums[i], 64, p))
+                sums[i][0] = '\0';
+            pclose(p);
+        }
+    }
+    CHECK(strncmp(a, "MD5=", 4) == 0);
+    CHECK_STR(a, b);
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) {
@@ -284,6 +333,7 @@ int main(int argc, char **argv)
 
     for (size_t i = 0; i < sizeof(k_cases) / sizeof(k_cases[0]); i++)
         run_case(&k_cases[i], argv[1]);
+    check_cover(argv[1]);
 
     if (g_test_failures) {
         fprintf(stderr, "%d check(s) failed\n", g_test_failures);
