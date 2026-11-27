@@ -112,7 +112,7 @@ typedef struct {
 /* The XMB filters entries by their short name, so rename that one too. */
 static void rename_private(SceIoDirent *entry)
 {
-    MsDirentPrivate *p = entry->d_private;
+    MsDirentPrivate *p = (MsDirentPrivate *)entry->d_private;
     if (!caller_may_access(p, sizeof(p->size)))
         return;
     SceSize size = p->size;
