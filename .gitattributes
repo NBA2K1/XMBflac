@@ -1,0 +1,13 @@
+# Normalise text files to LF in the repository and in working copies.
+* text=auto eol=lf
+
+# Binary assets that must never be touched by line-ending conversion.
+*.prx  binary
+*.elf  binary
+*.rco  binary
+*.gim  binary
+*.png  binary
+*.jpg  binary
+*.flac binary
+*.wav  binary
+*.zip  binary

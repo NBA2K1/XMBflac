@@ -1,0 +1,19 @@
+# Build output (all variants, packages and generated sources live here)
+/build/
+
+# Stray toolchain artifacts, in case something is built outside build/
+*.o
+*.d
+*.elf
+*.prx
+*.SFO
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+
+# Local Claude Code settings
+.claude/settings.local.json

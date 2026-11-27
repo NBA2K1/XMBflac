@@ -1,0 +1,120 @@
+# XMBflac build.
+#
+#   make                      debug build    -> build/debug/xmbflac.prx
+#   make VARIANT=release      release build  -> build/release/xmbflac.prx
+#   make variants             both of the above
+#   make dist [VARIANT=...]   installable zip -> build/dist/
+#   make clean
+#
+# Variants:
+#   debug    defines XMBFLAC_DEBUG: compiles the logger, which writes
+#            <device>:/xmbflac_log.txt. For development and bug reports.
+#   release  no logger code at all: nothing is ever logged or written.
+#
+# Each variant builds out of tree in its own directory, so both can coexist.
+# Requires the PSP toolchain (pspdev) with psp-config on PATH.
+
+VARIANT ?= debug
+ifeq ($(filter $(VARIANT),debug release),)
+$(error VARIANT must be "debug" or "release", not "$(VARIANT)")
+endif
+
+PSPDEV := $(shell psp-config --pspdev-path 2>/dev/null)
+PSPSDK := $(shell psp-config --pspsdk-path 2>/dev/null)
+ifeq ($(PSPSDK),)
+$(error psp-config not found: install pspdev and add $$PSPDEV/bin to PATH)
+endif
+
+# Version shown in the log and in package names: the closest tag, e.g.
+# "v0.1.0" or "v0.1.0-3-gabc1234-dirty". Can be overridden from the command line.
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo 0.0.0-dev)
+
+TARGET := xmbflac
+BUILD  := build/$(VARIANT)
+DIST   := build/dist
+
+# ------------------------------------------------------------------ sources
+
+SRCS_common  := src/main.c
+SRCS_debug   := src/log.c
+SRCS_release :=
+SRCS := $(SRCS_common) $(SRCS_$(VARIANT))
+
+OBJS := $(SRCS:src/%.c=$(BUILD)/%.o) $(BUILD)/exports.o
+DEPS := $(OBJS:.o=.d)
+
+# -------------------------------------------------------------------- flags
+
+CC := psp-gcc
+
+CPPFLAGS := -Isrc -I$(PSPSDK)/include -I$(PSPDEV)/psp/include \
+            -D_PSP_FW_VERSION=660 \
+            -DXMBFLAC_VERSION='"$(VERSION)"' -DXMBFLAC_VARIANT='"$(VARIANT)"'
+CPPFLAGS_debug   := -DXMBFLAC_DEBUG
+CPPFLAGS_release := -DNDEBUG
+CPPFLAGS += $(CPPFLAGS_$(VARIANT))
+
+# -G0 and -fno-pic: required for kernel PRX modules.
+CFLAGS := -std=gnu11 -Os -g -G0 -fno-pic -mno-check-zero-division \
+          -Wall -Wextra -Werror
+
+# Kernel module: no newlib. The C runtime functions (memcpy, prnt...) come
+# from SysclibForKernel through libpspkernel; libgcc provides 64-bit helpers.
+LDFLAGS := -L$(PSPSDK)/lib -L$(PSPDEV)/psp/lib -nostartfiles -nostdlib \
+           -Wl,-q,-T$(PSPSDK)/lib/linkfile.prx -Wl,-zmax-page-size=128
+LDLIBS  := -lpspmodinfo -lpspsdk -lpspkernel -lgcc
+
+# -------------------------------------------------------------------- rules
+
+.PHONY: all variants dist clean FORCE
+.DELETE_ON_ERROR:
+
+all: $(BUILD)/$(TARGET).prx
+
+variants:
+	$(MAKE) VARIANT=debug
+	$(MAKE) VARIANT=release
+
+$(BUILD):
+	mkdir -p $@
+
+# Rebuild everything when the flags (which include the version) change.
+$(BUILD)/flags.stamp: FORCE | $(BUILD)
+	@echo '$(CPPFLAGS) $(CFLAGS)' | cmp -s - $@ || echo '$(CPPFLAGS) $(CFLAGS)' > $@
+
+$(BUILD)/%.o: src/%.c $(BUILD)/flags.stamp | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
+
+$(BUILD)/exports.c: src/exports.exp | $(BUILD)
+	psp-build-exports -b $< > $@
+
+$(BUILD)/exports.o: $(BUILD)/exports.c $(BUILD)/flags.stamp
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+
+# psp-fixup-imports fails on a module that imports nothing (the current
+# release build), so it only runs when there is an import stub section.
+$(BUILD)/$(TARGET).elf: $(OBJS)
+	$(CC) $(LDFLAGS) $(OBJS) $(LDLIBS) -o $@
+	if psp-size -A $@ | awk '$$1 == ".lib.stub" { f = 1 } END { exit !f }'; then \
+	    psp-fixup-imports $@; \
+	fi
+
+$(BUILD)/$(TARGET).prx: $(BUILD)/$(TARGET).elf
+	psp-prxgen $< $@
+
+# Zip laid out like the root of the Memory Stick: extract it there, then add
+# "vsh, ms0:/SEPLUGINS/xmbflac.prx, on" to SEPLUGINS/PLUGINS.TXT.
+PKG := $(TARGET)-$(VERSION)-$(VARIANT)
+
+dist: $(BUILD)/$(TARGET).prx
+	rm -rf $(DIST)/$(PKG) $(DIST)/$(PKG).zip
+	mkdir -p $(DIST)/$(PKG)/SEPLUGINS
+	cp $< $(DIST)/$(PKG)/SEPLUGINS/
+	cd $(DIST)/$(PKG) && zip -qr ../$(PKG).zip SEPLUGINS
+	rm -rf $(DIST)/$(PKG)
+	@echo "package: $(DIST)/$(PKG).zip"
+
+clean:
+	rm -rf build
+
+-include $(DEPS)
