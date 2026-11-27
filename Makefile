@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 # XMBflac build.
 #
 #   make                      debug build    -> build/debug/xmbflac.prx
@@ -115,14 +116,16 @@ $(BUILD)/$(TARGET).prx: $(BUILD)/$(TARGET).elf
 	psp-prxgen $< $@
 
 # Zip laid out like the root of the Memory Stick: extract it there, then add
-# "vsh, ms0:/SEPLUGINS/xmbflac.prx, on" to SEPLUGINS/PLUGINS.TXT.
+# "vsh, ms0:/SEPLUGINS/xmbflac.prx, on" to SEPLUGINS/PLUGINS.TXT. The GPL
+# requires the license text to travel with the binary.
 PKG := $(TARGET)-$(VERSION)-$(VARIANT)
 
 dist: $(BUILD)/$(TARGET).prx
 	rm -rf $(DIST)/$(PKG) $(DIST)/$(PKG).zip
 	mkdir -p $(DIST)/$(PKG)/SEPLUGINS
 	cp $< $(DIST)/$(PKG)/SEPLUGINS/
-	cd $(DIST)/$(PKG) && zip -qr ../$(PKG).zip SEPLUGINS
+	cp LICENSE $(DIST)/$(PKG)/LICENSE.txt
+	cd $(DIST)/$(PKG) && zip -qr ../$(PKG).zip SEPLUGINS LICENSE.txt
 	rm -rf $(DIST)/$(PKG)
 	@echo "package: $(DIST)/$(PKG).zip"
 

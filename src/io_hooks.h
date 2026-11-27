@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
  * XMBflac - iofilemgr hooks that present every "X.flac" as "X.wav".
  *

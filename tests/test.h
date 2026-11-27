@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
  * XMBflac - minimal unit test helpers for the host tests.
  */

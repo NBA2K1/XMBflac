@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
  * XMBflac - FLAC stream metadata (see flac_meta.h).
  *

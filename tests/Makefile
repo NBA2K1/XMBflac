@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 # XMBflac host tests: the pure modules (no PSP calls), built with the host
 # compiler and sanitizers.
 #

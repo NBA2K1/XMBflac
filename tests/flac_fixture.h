@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
  * XMBflac - builds the start of a FLAC file in memory for the tests.
  */

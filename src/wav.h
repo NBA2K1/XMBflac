@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
  * XMBflac - layout of the virtual WAV file presented for a FLAC file.
  * Pure code, no system calls.

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 # XMBflac module exports.
 #
 # syslib is mandatory for every PRX: it tells the loader where module_start,

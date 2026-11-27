@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
  * XMBflac - the subset of ARK-4's SystemCtrlForKernel API the plugin uses.
  *

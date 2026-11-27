@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Runs the host tests and builds the debug and release plugins on every push
 # and pull request, and publishes both as a GitHub release when a version tag
 # (v*) is pushed.

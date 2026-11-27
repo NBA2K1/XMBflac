@@ -85,3 +85,8 @@ make test               # host unit tests (no PSP toolchain needed)
 | `src/log.c` | Debug logger |
 | `src/sysctrl.h`, `src/sysctrl_imports.S` | The ARK-4 functions used |
 | `tests/` | Host unit tests for the code that does not call the PSP firmware |
+
+## License
+
+XMBflac is free software, released under the GNU General Public License,
+version 3 or (at your option) any later version. See [LICENSE](LICENSE).

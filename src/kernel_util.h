@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
  * XMBflac - small kernel-mode helpers: caller privilege (k1) and the SCE
  * error codes the plugin returns.

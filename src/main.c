@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
  * XMBflac - FLAC playback for the PSP XMB music player (ARK-4 VSH plugin).
  *

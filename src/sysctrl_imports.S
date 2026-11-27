@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 # XMBflac - import stubs for ARK-4's SystemCtrlForKernel (see sysctrl.h).
 #
 # NIDs and library flags match ARK-4's libpspsystemctrl_kernel.

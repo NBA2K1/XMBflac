@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
  * XMBflac - file name mapping between real FLAC files and the virtual WAV
  * files the XMB sees. Pure code, no system calls.
