@@ -4,8 +4,8 @@ FLAC playback for the PSP XMB music player, as a plugin for the ARK-4 custom
 firmware (PSP firmware 6.60/6.61).
 
 > **Status:** work in progress. FLAC files show up in *Music → Memory Stick*
-> with their real duration and play with pause and seeking. Tags and cover
-> art are not shown yet.
+> with their title, artist, album and real duration, and play with pause and
+> seeking. Cover art is not shown yet.
 
 ## How it works
 
@@ -26,6 +26,13 @@ and read music:
 The size and the WAV header are computed from the FLAC's STREAMINFO block,
 so the XMB shows the right duration and its progress bar, seeking and pause
 work as with any WAV.
+
+The FLAC's tags (Vorbis comments) go into the WAV header as a `LIST/INFO`
+chunk, the only kind of WAV tags the XMB shows: title, artist, album, year
+and genre. The XMB reads them as Latin-1, so other characters are replaced
+by an ASCII look-alike or `?`. The header always has the same size (2 KiB,
+padded with a `JUNK` chunk), so listing a folder only reads each file's
+STREAMINFO and never its tags.
 
 The audio is decoded on the fly with [dr_flac](third_party/dr_flac) when the
 XMB reads it: a byte offset in the WAV maps directly to a sample in the FLAC.
@@ -87,8 +94,8 @@ make test               # host unit tests (no PSP toolchain needed)
 | `src/drflac_config.h`, `src/drflac_impl.c` | dr_flac configuration and build |
 | `src/kstack.c` | Runs deep code on an extended kernel stack |
 | `src/mem.c` | Memory allocation for the decoder |
-| `src/flac_meta.c` | Reads the FLAC STREAMINFO block |
-| `src/wav.c` | Virtual WAV layout and header |
+| `src/flac_meta.c` | Reads the FLAC STREAMINFO block and tags |
+| `src/wav.c` | Virtual WAV layout and header, with the tags |
 | `src/path.c` | `.flac` ↔ `.wav` name mapping |
 | `src/hook.c` | Inline function hooks |
 | `src/log.c` | Debug logger |

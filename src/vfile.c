@@ -12,6 +12,9 @@
  * an extended kernel stack (kstack.h), with the lock held: the PSP has one
  * core, so serialising reads costs nothing, and the XMB's prefetch threads
  * share fds anyway.
+ *
+ * Opening also runs on the extended stack: it reads the tags, through a
+ * 4 KiB window, to build the header.
  */
 #define LOG_TAG "vfile"
 
@@ -26,11 +29,16 @@
 #include "log.h"
 #include "vfile.h"
 
-#define VFILE_MAX 8
-#define FD_FREE   (-1)
+#define VFILE_MAX   8
+#define FD_FREE     (-1)
+#define FD_RESERVED (-2)            /* being set up by vfile_open */
+
+/* Window for reading the tags while opening. */
+#define TAG_WINDOW_SIZE 4096
 
 /* A read of 64 KiB holds ~370 ms of 44.1 kHz stereo audio; warn well
- * before decoding gets close to that. */
+ * before decoding gets close to that. Only sequential reads are checked:
+ * after a seek, the binary search alone takes most of this. */
 #define SLOW_READ_US 60000
 
 typedef struct {
@@ -46,6 +54,7 @@ typedef struct {
     FdReader reader;                /* the decoder's I/O context */
     FlacDecoder *decoder;           /* NULL until the first audio read */
     bool decoder_failed;
+    u32 next_offset;                /* PCM offset where the last read ended */
     u32 reads, read_us, max_read_us;
 } VFile;
 
@@ -98,20 +107,19 @@ static int read_at(void *ctx, uint32_t offset, void *buf, uint32_t len)
 }
 
 /* Requires k1 = 0. */
-static int probe_fd(SceUID fd, const char *path, WavLayout *layout)
+static int probe_fd(SceUID fd, const char *path, FlacStreamInfo *info, WavLayout *layout)
 {
     FdReader reader = { g_io, fd };
-    FlacStreamInfo info;
 
-    FlacStatus fs = flac_read_streaminfo(read_at, &reader, &info);
+    FlacStatus fs = flac_read_streaminfo(read_at, &reader, info);
     if (fs != FLAC_OK) {
         LOG_D("not a FLAC (%d): %s", fs, path);
         return -1;
     }
-    WavStatus ws = wav_layout_for(&info, layout);
+    WavStatus ws = wav_layout_for(info, layout);
     if (ws != WAV_OK) {
-        LOG_D("unsupported (%d): %u Hz, %u ch: %s", ws, (unsigned)info.sample_rate,
-              (unsigned)info.channels, path);
+        LOG_D("unsupported (%d): %u Hz, %u ch: %s", ws, (unsigned)info->sample_rate,
+              (unsigned)info->channels, path);
         return -1;
     }
     return 0;
@@ -123,7 +131,8 @@ int vfile_probe(const char *flac_path, WavLayout *layout)
     int ret = -1;
     SceUID fd = g_io->open(flac_path, PSP_O_RDONLY, 0);
     if (fd >= 0) {
-        ret = probe_fd(fd, flac_path, layout);
+        FlacStreamInfo info;
+        ret = probe_fd(fd, flac_path, &info, layout);
         g_io->close(fd);
     }
     k1_restore(k1);
@@ -141,42 +150,76 @@ int vfile_init(const IoFuncs *io)
     return g_lock < 0 ? g_lock : 0;
 }
 
+typedef struct {
+    VFile *file;
+    SceUID fd;
+    const char *path;
+} OpenJob;
+
+/* On the extended stack, k1 = 0: layout, tags and header of a reserved slot. */
+static int open_job(void *arg)
+{
+    OpenJob *job = arg;
+    VFile *v = job->file;
+    FlacStreamInfo info;
+
+    if (probe_fd(job->fd, job->path, &info, &v->layout) != 0)
+        return -1;
+
+    FdReader reader = { g_io, job->fd };
+    u8 window[TAG_WINDOW_SIZE];
+    FlacTags tags;
+    FlacStatus ts = flac_read_tags(read_at, &reader, &info, window, sizeof(window), &tags);
+    if (ts != FLAC_OK)
+        LOG_W("cannot read tags (%d): %s", ts, job->path);
+    wav_write_header(&v->layout, &tags, v->header);
+
+    LOG_I("open fd %08X: %u Hz, %u ch, %u s, \"%s\": %s", (unsigned)job->fd,
+          (unsigned)v->layout.sample_rate, (unsigned)v->layout.channels,
+          (unsigned)(v->layout.frames / v->layout.sample_rate), tags.value[FLAC_TAG_TITLE],
+          job->path);
+    return 0;
+}
+
 SceUID vfile_open(const char *flac_path)
 {
     u32 k1 = k1_enter_kernel();
-    WavLayout layout;
 
     SceUID fd = g_io->open(flac_path, PSP_O_RDONLY, 0);
     if (fd < 0)
         goto out;
-    if (probe_fd(fd, flac_path, &layout) != 0) {
-        g_io->close(fd);
-        fd = SCE_ERROR_ERRNO_ENOENT;
-        goto out;
-    }
 
     lock();
     VFile *v = find(FD_FREE);
-    if (v) {
-        v->pos = 0;
-        v->layout = layout;
-        wav_write_header(&layout, v->header);
-        v->reader = (FdReader){ g_io, fd };
-        v->decoder = NULL;
-        v->decoder_failed = false;
-        v->reads = v->read_us = v->max_read_us = 0;
-        v->fd = fd;                     /* last: publishes the slot */
-    }
+    if (v)
+        v->fd = FD_RESERVED;
     unlock();
-
     if (!v) {
         LOG_W("too many open files, refusing %s", flac_path);
         g_io->close(fd);
         fd = SCE_ERROR_ERRNO_EMFILE;
         goto out;
     }
-    LOG_I("open fd %08X: %u Hz, %u ch, %u s: %s", (unsigned)fd, (unsigned)layout.sample_rate,
-          (unsigned)layout.channels, (unsigned)(layout.frames / layout.sample_rate), flac_path);
+
+    OpenJob job = { v, fd, flac_path };
+    if (kstack_run(open_job, &job) != 0) {
+        lock();
+        v->fd = FD_FREE;
+        unlock();
+        g_io->close(fd);
+        fd = SCE_ERROR_ERRNO_ENOENT;
+        goto out;
+    }
+
+    v->pos = 0;
+    v->reader = (FdReader){ g_io, fd };
+    v->decoder = NULL;
+    v->decoder_failed = false;
+    v->next_offset = 0;
+    v->reads = v->read_us = v->max_read_us = 0;
+    lock();
+    v->fd = fd;                         /* publishes the slot */
+    unlock();
 
 out:
     k1_restore(k1);
@@ -229,12 +272,14 @@ static void read_pcm(VFile *v, u8 *dst, u32 offset, u32 len)
     if (kstack_run(pcm_job, &job) < 0)
         memset(dst, 0, len);
     u32 us = sceKernelGetSystemTimeLow() - start;
+    bool sequential = offset == v->next_offset;
+    v->next_offset = offset + len;
 
     v->reads++;
     v->read_us += us;
     if (us > v->max_read_us)
         v->max_read_us = us;
-    if (us > SLOW_READ_US)
+    if (sequential && us > SLOW_READ_US)
         LOG_W("slow read: %u ms for %u bytes at %u s", (unsigned)(us / 1000), (unsigned)len,
               (unsigned)(offset / (v->layout.sample_rate * v->layout.channels * 2)));
 }

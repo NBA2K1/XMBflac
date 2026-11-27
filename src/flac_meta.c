@@ -6,6 +6,8 @@
  * (last-block flag and type, 24-bit big-endian length). STREAMINFO must be
  * the first block and is always 34 bytes.
  */
+#include <string.h>
+
 #include "flac_meta.h"
 
 #define ID3V2_HEADER_SIZE   10
@@ -13,6 +15,9 @@
 #define BLOCK_HEADER_SIZE   4
 #define STREAMINFO_TYPE     0
 #define STREAMINFO_SIZE     34
+#define VORBIS_COMMENT_TYPE 4
+#define MAX_BLOCKS          128     /* give up on longer metadata chains */
+#define MAX_KEY_LEN         16      /* longer keys are none of ours */
 
 /* Marker + block header + STREAMINFO: everything one probe needs. */
 #define PROBE_SIZE (FLAC_MARKER_SIZE + BLOCK_HEADER_SIZE + STREAMINFO_SIZE)
@@ -72,4 +77,169 @@ FlacStatus flac_read_streaminfo(FlacReadFn read, void *ctx, FlacStreamInfo *info
         return FLAC_ERR_IO;
 
     return parse(b, offset, info);
+}
+
+/* -------------------------------------------------------------- tags */
+
+/* Sequential reads through the caller's window. */
+typedef struct {
+    FlacReadFn read;
+    void *ctx;
+    uint8_t *buf;
+    uint32_t cap;
+    uint32_t offset;                /* file offset of buf[0] */
+    uint32_t len;                   /* valid bytes in buf */
+} Window;
+
+/* Points at `n` (<= cap) bytes at file offset `at`, or NULL past the end
+ * of the file or on a read error. */
+static const uint8_t *window_get(Window *w, uint32_t at, uint32_t n)
+{
+    if (at < w->offset || at + n > w->offset + w->len) {
+        int r = w->read(w->ctx, at, w->buf, w->cap);
+        w->offset = at;
+        w->len = r > 0 ? (uint32_t)r : 0;
+        if (n > w->len)
+            return NULL;
+    }
+    return w->buf + (at - w->offset);
+}
+
+static uint32_t le32(const uint8_t *p)
+{
+    return p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static int to_upper(int c)
+{
+    return (c >= 'a' && c <= 'z') ? c - ('a' - 'A') : c;
+}
+
+/* YEAR only counts when there is no DATE, so it is kept aside. */
+#define TAG_YEAR FLAC_TAG_COUNT
+
+/* Which tag a Vorbis comment key (not NUL-terminated) is, or -1. */
+static int tag_for_key(const uint8_t *key, uint32_t len)
+{
+    static const char *const k_keys[] = { "TITLE", "ARTIST", "ALBUM", "DATE", "GENRE", "YEAR" };
+    static const int k_tags[] = {
+        FLAC_TAG_TITLE, FLAC_TAG_ARTIST, FLAC_TAG_ALBUM, FLAC_TAG_DATE, FLAC_TAG_GENRE,
+        TAG_YEAR,
+    };
+    for (uint32_t k = 0; k < sizeof(k_keys) / sizeof(k_keys[0]); k++) {
+        const char *name = k_keys[k];
+        uint32_t i = 0;
+        while (i < len && name[i] && to_upper(key[i]) == name[i])
+            i++;
+        if (i == len && name[i] == '\0')
+            return k_tags[k];
+    }
+    return -1;
+}
+
+/* Length of the longest prefix of s[0..n) that does not end mid-character. */
+static uint32_t utf8_whole(const uint8_t *s, uint32_t n)
+{
+    if (n == 0)
+        return 0;
+    uint32_t start = n - 1;
+    while (start > 0 && n - start < 4 && (s[start] & 0xC0) == 0x80)
+        start--;
+    uint8_t lead = s[start];
+    uint32_t need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
+    return start + need <= n ? n : start;
+}
+
+/* Copies a value of `len` bytes at file offset `at` into `dst`. */
+static void copy_value(Window *w, uint32_t at, uint32_t len, char *dst)
+{
+    uint32_t n = len < FLAC_TAG_MAX ? len : FLAC_TAG_MAX;
+    const uint8_t *v = window_get(w, at, n);
+    if (!v)
+        return;
+    const uint8_t *nul = memchr(v, '\0', n);
+    if (nul)
+        n = (uint32_t)(nul - v);
+    else if (n < len)
+        n = utf8_whole(v, n);
+    memcpy(dst, v, n);
+    dst[n] = '\0';
+}
+
+/*
+ * VORBIS_COMMENT, little-endian unlike the rest of FLAC:
+ *   vendor length, vendor string, comment count,
+ *   then per comment: length, "KEY=value" (not NUL-terminated).
+ */
+static void parse_comments(Window *w, uint32_t p, uint32_t end, FlacTags *tags,
+                           char *year)
+{
+    if (end - p < 4)
+        return;
+    const uint8_t *b = window_get(w, p, 4);
+    if (!b || le32(b) > end - p - 4)
+        return;
+    p += 4 + le32(b);
+
+    b = window_get(w, p, 4);
+    if (!b || end - p < 4)
+        return;
+    uint32_t count = le32(b);
+    p += 4;
+
+    for (uint32_t i = 0; i < count && end - p >= 4; i++) {
+        b = window_get(w, p, 4);
+        if (!b)
+            return;
+        uint32_t len = le32(b);
+        p += 4;
+        if (len > end - p)
+            return;                     /* damaged: keep what we have */
+
+        uint32_t head = len < MAX_KEY_LEN + 1 ? len : MAX_KEY_LEN + 1;
+        const uint8_t *e = window_get(w, p, head);
+        if (!e)
+            return;
+        const uint8_t *eq = memchr(e, '=', head);
+        if (eq) {
+            uint32_t key_len = (uint32_t)(eq - e);
+            int tag = tag_for_key(e, key_len);
+            char *dst = tag == TAG_YEAR ? year : tag >= 0 ? tags->value[tag] : NULL;
+            if (dst && dst[0] == '\0')
+                copy_value(w, p + key_len + 1, len - key_len - 1, dst);
+        }
+        p += len;
+    }
+}
+
+FlacStatus flac_read_tags(FlacReadFn read, void *ctx, const FlacStreamInfo *info,
+                          uint8_t *window, uint32_t window_size, FlacTags *tags)
+{
+    Window w = { read, ctx, window, window_size, 0, 0 };
+    memset(tags, 0, sizeof(*tags));
+    if (window_size < FLAC_TAG_MAX + 1)
+        return FLAC_ERR_IO;
+
+    /* Walk the metadata blocks after STREAMINFO. */
+    uint32_t p = info->stream_offset + FLAC_MARKER_SIZE;
+    for (int blk = 0; blk < MAX_BLOCKS; blk++) {
+        const uint8_t *h = window_get(&w, p, BLOCK_HEADER_SIZE);
+        if (!h)
+            return FLAC_ERR_IO;
+        uint32_t type = h[0] & 0x7F;
+        int last = h[0] & 0x80;
+        uint32_t len = ((uint32_t)h[1] << 16) | ((uint32_t)h[2] << 8) | h[3];
+        p += BLOCK_HEADER_SIZE;
+        if (type == VORBIS_COMMENT_TYPE) {
+            char year[FLAC_TAG_MAX + 1] = "";
+            parse_comments(&w, p, p + len, tags, year);
+            if (tags->value[FLAC_TAG_DATE][0] == '\0')
+                memcpy(tags->value[FLAC_TAG_DATE], year, sizeof(year));
+            return FLAC_OK;
+        }
+        if (last)
+            break;
+        p += len;
+    }
+    return FLAC_OK;
 }

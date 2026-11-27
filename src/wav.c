@@ -2,6 +2,8 @@
 /*
  * XMBflac - virtual WAV layout (see wav.h).
  */
+#include <string.h>
+
 #include "wav.h"
 
 #define WAVE_FORMAT_PCM 1
@@ -71,7 +73,130 @@ static uint8_t *put_le32(uint8_t *p, uint32_t v)
     return p + 4;
 }
 
-void wav_write_header(const WavLayout *layout, uint8_t out[WAV_HEADER_SIZE])
+/* ------------------------------------------------------------- LIST/INFO */
+
+/* Next code point of a UTF-8 string; U+FFFD for an invalid sequence. */
+static uint32_t utf8_next(const uint8_t **s)
+{
+    const uint8_t *p = *s;
+    uint32_t c = *p++;
+    int extra = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+    if (c >= 0x80 && extra == 0) {
+        *s = p;
+        return 0xFFFD;                  /* stray continuation byte */
+    }
+    c &= 0x7F >> extra;
+    for (; extra > 0; extra--, p++) {
+        if ((*p & 0xC0) != 0x80) {
+            *s = p;
+            return 0xFFFD;              /* truncated sequence */
+        }
+        c = (c << 6) | (*p & 0x3F);
+    }
+    *s = p;
+    return c;
+}
+
+/* ASCII look-alikes for common characters outside Latin-1. */
+static const char *latin1_fallback(uint32_t c)
+{
+    switch (c) {
+    case 0x2010: case 0x2011: case 0x2012: case 0x2013: case 0x2014: case 0x2212:
+        return "-";
+    case 0x2018: case 0x2019: case 0x201A: case 0x2032:
+        return "'";
+    case 0x201C: case 0x201D: case 0x201E: case 0x2033:
+        return "\"";
+    case 0x2026:
+        return "...";
+    default:
+        return "?";
+    }
+}
+
+/* UTF-8 -> Latin-1, NUL-terminated, at most `max` bytes with the NUL.
+ * Returns the length with the NUL. */
+static uint32_t to_latin1(const char *utf8, uint8_t *out, uint32_t max)
+{
+    const uint8_t *s = (const uint8_t *)utf8;
+    uint32_t n = 0;
+    while (*s) {
+        uint32_t c = utf8_next(&s);
+        if (c <= 0xFF) {
+            if (n + 2 > max)
+                break;
+            out[n++] = (uint8_t)c;
+        } else {
+            const char *alt = latin1_fallback(c);
+            uint32_t len = strlen(alt);
+            if (n + len + 1 > max)
+                break;
+            memcpy(out + n, alt, len);
+            n += len;
+        }
+    }
+    out[n++] = '\0';
+    return n;
+}
+
+static bool is_digit(char c)
+{
+    return c >= '0' && c <= '9';
+}
+
+/* Latin-1 output is never longer than its UTF-8 input, and ASCII
+ * fallbacks never longer than the character they replace. */
+#define INFO_TEXT_MAX (FLAC_TAG_MAX + 1)
+
+/* One INFO subchunk: id, size, NUL-terminated text, padded to even. */
+static uint8_t *put_info(uint8_t *p, const char id[4], const char *utf8)
+{
+    uint32_t len = to_latin1(utf8, p + RIFF_CHUNK_HEADER, INFO_TEXT_MAX);
+    put_tag(p, id);
+    put_le32(p + 4, len);
+    if (len & 1)
+        p[RIFF_CHUNK_HEADER + len++] = 0;
+    return p + RIFF_CHUNK_HEADER + len;
+}
+
+/* The LIST/INFO chunk at `p`; returns its end (p itself if no tags). */
+static uint8_t *put_list(uint8_t *p, const FlacTags *tags)
+{
+    static const char k_ids[FLAC_TAG_COUNT][5] = {
+        [FLAC_TAG_TITLE] = "INAM", [FLAC_TAG_ARTIST] = "IART", [FLAC_TAG_ALBUM] = "IPRD",
+        [FLAC_TAG_DATE] = "ICRD", [FLAC_TAG_GENRE] = "IGNR",
+    };
+    uint8_t *q = p + RIFF_CHUNK_HEADER + 4;     /* after "LIST" size "INFO" */
+
+    for (int t = 0; tags && t < FLAC_TAG_COUNT; t++) {
+        const char *v = tags->value[t];
+        if (v[0] == '\0')
+            continue;
+        char year[5];
+        if (t == FLAC_TAG_DATE && is_digit(v[0]) && is_digit(v[1]) && is_digit(v[2]) &&
+            is_digit(v[3])) {
+            memcpy(year, v, 4);         /* "2016-02-17" -> "2016" */
+            year[4] = '\0';
+            v = year;
+        }
+        q = put_info(q, k_ids[t], v);
+    }
+    if (q == p + RIFF_CHUNK_HEADER + 4)
+        return p;                       /* no tags: no LIST chunk */
+
+    put_tag(p, "LIST");
+    put_le32(p + 4, (uint32_t)(q - p) - RIFF_CHUNK_HEADER);
+    put_tag(p + RIFF_CHUNK_HEADER, "INFO");
+    return q;
+}
+
+/* RIFF and fmt headers, the largest possible LIST, JUNK and data headers. */
+_Static_assert(12 + 24 + 12 + FLAC_TAG_COUNT * (RIFF_CHUNK_HEADER + INFO_TEXT_MAX + 1) +
+               RIFF_CHUNK_HEADER * 2 <= WAV_HEADER_SIZE,
+               "WAV_HEADER_SIZE too small for the tags");
+
+void wav_write_header(const WavLayout *layout, const FlacTags *tags,
+                      uint8_t out[WAV_HEADER_SIZE])
 {
     uint32_t block_align = layout->channels * (WAV_BITS_PER_SAMPLE / 8);
     uint8_t *p = out;
@@ -89,6 +214,15 @@ void wav_write_header(const WavLayout *layout, uint8_t out[WAV_HEADER_SIZE])
     p = put_le16(p, block_align);
     p = put_le16(p, WAV_BITS_PER_SAMPLE);
 
-    p = put_tag(p, "data");
-    put_le32(p, layout->data_size);
+    p = put_list(p, tags);
+
+    /* JUNK fills the rest, up to the "data" header that ends the block. */
+    uint8_t *data = out + WAV_HEADER_SIZE - RIFF_CHUNK_HEADER;
+    uint32_t junk = (uint32_t)(data - p) - RIFF_CHUNK_HEADER;
+    put_tag(p, "JUNK");
+    put_le32(p + 4, junk);
+    memset(p + RIFF_CHUNK_HEADER, 0, junk);
+
+    put_tag(data, "data");
+    put_le32(data + 4, layout->data_size);
 }

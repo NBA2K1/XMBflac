@@ -32,4 +32,32 @@ typedef int (*FlacReadFn)(void *ctx, uint32_t offset, void *buf, uint32_t len);
  */
 FlacStatus flac_read_streaminfo(FlacReadFn read, void *ctx, FlacStreamInfo *info);
 
+/* The Vorbis comment fields the XMB can show. */
+typedef enum {
+    FLAC_TAG_TITLE,
+    FLAC_TAG_ARTIST,
+    FLAC_TAG_ALBUM,
+    FLAC_TAG_DATE,                  /* DATE, or YEAR if there is no DATE */
+    FLAC_TAG_GENRE,
+    FLAC_TAG_COUNT
+} FlacTagId;
+
+#define FLAC_TAG_MAX 127            /* bytes per value, NUL excluded */
+
+/* UTF-8 values as found in the file, "" when absent. The first value of
+ * each field wins; longer values are cut at a character boundary. */
+typedef struct {
+    char value[FLAC_TAG_COUNT][FLAC_TAG_MAX + 1];
+} FlacTags;
+
+/*
+ * Reads the tags of the VORBIS_COMMENT block, if any. `window` (at least
+ * FLAC_TAG_MAX + 1 bytes; a few KiB keeps it to one or two reads) buffers
+ * the reads, so
+ * the block can be of any size. A file without the block gives FLAC_OK
+ * and empty tags; a damaged block gives the tags read before the damage.
+ */
+FlacStatus flac_read_tags(FlacReadFn read, void *ctx, const FlacStreamInfo *info,
+                          uint8_t *window, uint32_t window_size, FlacTags *tags);
+
 #endif /* XMBFLAC_FLAC_META_H */

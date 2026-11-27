@@ -1,6 +1,9 @@
 # Build output (all variants, packages and generated sources live here)
 /build/
 
+# Logs copied from the PSP (kept apart so "make clean" does not delete them)
+/logs/
+
 # Stray toolchain artifacts, in case something is built outside build/
 *.o
 *.d

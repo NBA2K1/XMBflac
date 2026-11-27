@@ -61,14 +61,53 @@ static void rejected(void)
     CHECK_EQ(wav_layout_for(&f, &l), WAV_ERR_TOO_LARGE);
 }
 
+/* Finds chunk `id` after "RIFF" size "WAVE", checking on the way that the
+ * chunks tile the header exactly up to "data". NULL if absent. */
+static const uint8_t *find_chunk(const uint8_t *h, const char *id, uint32_t *size)
+{
+    const uint8_t *found = NULL;
+    uint32_t p = 12;
+    while (p + 8 <= WAV_HEADER_SIZE) {
+        uint32_t len = le32(h + p + 4);
+        if (memcmp(h + p, id, 4) == 0 && !found) {
+            found = h + p + 8;
+            *size = len;
+        }
+        if (memcmp(h + p, "data", 4) == 0) {
+            CHECK_EQ(p, WAV_HEADER_SIZE - 8);   /* "data" ends the header */
+            return found;
+        }
+        CHECK_EQ(len & 1, 0);                   /* chunks are even-sized */
+        p += 8 + len;
+    }
+    CHECK(!"no data chunk");
+    return NULL;
+}
+
+/* The text of INFO subchunk `id`, or NULL. */
+static const char *info_text(const uint8_t *h, const char *id)
+{
+    uint32_t list_size;
+    const uint8_t *list = find_chunk(h, "LIST", &list_size);
+    if (!list || memcmp(list, "INFO", 4) != 0)
+        return NULL;
+    for (uint32_t p = 4; p + 8 <= list_size; p += 8 + ((le32(list + p + 4) + 1) & ~1u))
+        if (memcmp(list + p, id, 4) == 0)
+            return (const char *)list + p + 8;
+    return NULL;
+}
+
 static void header(void)
 {
     WavLayout l;
     FlacStreamInfo f = flac(48000, 2, 16, 1000);
     uint8_t h[WAV_HEADER_SIZE];
+    uint32_t size;
 
     CHECK_EQ(wav_layout_for(&f, &l), WAV_OK);
-    wav_write_header(&l, h);
+    CHECK_EQ(l.data_offset, WAV_HEADER_SIZE);
+    memset(h, 0xAA, sizeof(h));
+    wav_write_header(&l, NULL, h);
 
     CHECK(memcmp(h, "RIFF", 4) == 0);
     CHECK_EQ(le32(h + 4), l.file_size - 8);
@@ -80,8 +119,49 @@ static void header(void)
     CHECK_EQ(le32(h + 28), 48000 * 4);
     CHECK_EQ(le16(h + 32), 4);
     CHECK_EQ(le16(h + 34), 16);
-    CHECK(memcmp(h + 36, "data", 4) == 0);
-    CHECK_EQ(le32(h + 40), 4000);
+
+    /* No tags: no LIST, JUNK fills up to "data". */
+    CHECK(find_chunk(h, "LIST", &size) == NULL);
+    CHECK(find_chunk(h, "JUNK", &size) != NULL);
+    CHECK_EQ(size, WAV_HEADER_SIZE - 36 - 16);
+    CHECK_EQ(le32(h + WAV_HEADER_SIZE - 4), 4000);
+}
+
+static void header_tags(void)
+{
+    WavLayout l;
+    FlacStreamInfo f = flac(44100, 2, 16, 1000);
+    FlacTags t = { 0 };
+    uint8_t h[WAV_HEADER_SIZE];
+
+    strcpy(t.value[FLAC_TAG_TITLE], "T\xC3\xADtulo \xC3\x91" "and\xC3\xBA N\xC2\xBA" "4");
+    strcpy(t.value[FLAC_TAG_ARTIST], "\xE2\x80\x9CQ\xE2\x80\x9D \xE2\x80\x94 it\xE2\x80\x99s\xE2\x80\xA6");
+    strcpy(t.value[FLAC_TAG_ALBUM], "Emoji \xF0\x9F\x8E\xB5 and bad \xFF byte");
+    strcpy(t.value[FLAC_TAG_DATE], "2016-02-17");
+    strcpy(t.value[FLAC_TAG_GENRE], "Ska");
+
+    CHECK_EQ(wav_layout_for(&f, &l), WAV_OK);
+    wav_write_header(&l, &t, h);
+
+    CHECK_STR(info_text(h, "INAM"), "T\xEDtulo \xD1" "and\xFA N\xBA" "4");   /* Latin-1 */
+    CHECK_STR(info_text(h, "IART"), "\"Q\" - it's...");
+    CHECK_STR(info_text(h, "IPRD"), "Emoji ? and bad ? byte");
+    CHECK_STR(info_text(h, "ICRD"), "2016");
+    CHECK_STR(info_text(h, "IGNR"), "Ska");
+    CHECK_EQ(le32(h + WAV_HEADER_SIZE - 4), l.data_size);
+
+    /* A date that does not start with a year is kept as it is. */
+    strcpy(t.value[FLAC_TAG_DATE], "Spring 96");
+    wav_write_header(&l, &t, h);
+    CHECK_STR(info_text(h, "ICRD"), "Spring 96");
+
+    /* The longest values still fit. */
+    for (int i = 0; i < FLAC_TAG_COUNT; i++) {
+        memset(t.value[i], 'x', FLAC_TAG_MAX);
+        t.value[i][FLAC_TAG_MAX] = '\0';
+    }
+    wav_write_header(&l, &t, h);
+    CHECK_EQ(strlen(info_text(h, "IGNR")), FLAC_TAG_MAX);
 }
 
 void test_wav(void)
@@ -89,4 +169,5 @@ void test_wav(void)
     layout();
     rejected();
     header();
+    header_tags();
 }
