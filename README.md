@@ -4,8 +4,8 @@ FLAC playback for the PSP XMB music player, as a plugin for the ARK-4 custom
 firmware (PSP firmware 6.60/6.61).
 
 > **Status:** work in progress. FLAC files show up in *Music → Memory Stick*
-> with their real duration and can be played, paused and seeked, but they play
-> silence: decoding is the next step.
+> with their real duration and play with pause and seeking. Tags and cover
+> art are not shown yet.
 
 ## How it works
 
@@ -21,11 +21,16 @@ and read music:
 | `sceIoDopen` / `sceIoDread` / `sceIoDclose` | Lists `X.flac` as `X.wav` (long and 8.3 names) with the size of the virtual WAV |
 | `sceIoGetstat` | For a missing `X.wav` next to an `X.flac`: returns the FLAC's info with the virtual size |
 | `sceIoOpen` | Same condition: opens `X.flac` and returns a virtual file |
-| `sceIoRead` / `sceIoLseek` / `sceIoClose` | For virtual files: serves the WAV header, then the audio (silence for now) |
+| `sceIoRead` / `sceIoLseek` / `sceIoClose` | For virtual files: serves the WAV header, then the decoded audio |
 
 The size and the WAV header are computed from the FLAC's STREAMINFO block,
 so the XMB shows the right duration and its progress bar, seeking and pause
 work as with any WAV.
+
+The audio is decoded on the fly with [dr_flac](third_party/dr_flac) when the
+XMB reads it: a byte offset in the WAV maps directly to a sample in the FLAC.
+24-bit files are played as 16-bit. Decoding runs in the XMB's own thread, on
+a larger kernel stack obtained with `sceKernelExtendKernelStack`.
 
 Rules:
 
@@ -78,13 +83,18 @@ make test               # host unit tests (no PSP toolchain needed)
 | `src/main.c` | Module entry points |
 | `src/io_hooks.c` | The iofilemgr hooks |
 | `src/vfile.c` | Virtual WAV files (open files, read, seek) |
+| `src/flac_decoder.c` | Decodes FLAC to the WAV's 16-bit PCM (wraps dr_flac) |
+| `src/drflac_config.h`, `src/drflac_impl.c` | dr_flac configuration and build |
+| `src/kstack.c` | Runs deep code on an extended kernel stack |
+| `src/mem.c` | Memory allocation for the decoder |
 | `src/flac_meta.c` | Reads the FLAC STREAMINFO block |
 | `src/wav.c` | Virtual WAV layout and header |
 | `src/path.c` | `.flac` ↔ `.wav` name mapping |
 | `src/hook.c` | Inline function hooks |
 | `src/log.c` | Debug logger |
 | `src/sysctrl.h`, `src/sysctrl_imports.S` | The ARK-4 functions used |
-| `tests/` | Host unit tests for the code that does not call the PSP firmware |
+| `tests/` | Host tests for the code that does not call the PSP firmware; the decoder tests need `ffmpeg` |
+| `third_party/dr_flac/` | dr_flac 0.13.5, public domain or MIT-0 |
 
 ## License
 

@@ -5,6 +5,13 @@
  * A fixed table of open files, guarded by one kernel semaphore. The XMB
  * keeps at most two fds open per track, plus short-lived ones while
  * listing, so VFILE_MAX leaves plenty of room.
+ *
+ * The decoder is created on the first read of audio data and freed on close.
+ * The XMB's 16 KiB header read while listing a folder already reaches the
+ * audio, so listing pays for one decoder open per file. Decoding runs on
+ * an extended kernel stack (kstack.h), with the lock held: the PSP has one
+ * core, so serialising reads costs nothing, and the XMB's prefetch threads
+ * share fds anyway.
  */
 #define LOG_TAG "vfile"
 
@@ -12,19 +19,34 @@
 #include <pspiofilemgr.h>
 #include <string.h>
 
+#include "flac_decoder.h"
 #include "flac_meta.h"
 #include "kernel_util.h"
+#include "kstack.h"
 #include "log.h"
 #include "vfile.h"
 
 #define VFILE_MAX 8
 #define FD_FREE   (-1)
 
+/* A read of 64 KiB holds ~370 ms of 44.1 kHz stereo audio; warn well
+ * before decoding gets close to that. */
+#define SLOW_READ_US 60000
+
+typedef struct {
+    const IoFuncs *io;
+    SceUID fd;
+} FdReader;
+
 typedef struct {
     volatile SceUID fd;             /* backing FLAC fd, or FD_FREE */
     u32 pos;
     WavLayout layout;
     u8 header[WAV_HEADER_SIZE];
+    FdReader reader;                /* the decoder's I/O context */
+    FlacDecoder *decoder;           /* NULL until the first audio read */
+    bool decoder_failed;
+    u32 reads, read_us, max_read_us;
 } VFile;
 
 static VFile g_files[VFILE_MAX];
@@ -58,11 +80,6 @@ static VFile *find(SceUID fd)
 }
 
 /* --------------------------------------------------------------- probing */
-
-typedef struct {
-    const IoFuncs *io;
-    SceUID fd;
-} FdReader;
 
 /* FlacReadFn over a kernel fd. Requires k1 = 0. */
 static int read_at(void *ctx, uint32_t offset, void *buf, uint32_t len)
@@ -144,6 +161,10 @@ SceUID vfile_open(const char *flac_path)
         v->pos = 0;
         v->layout = layout;
         wav_write_header(&layout, v->header);
+        v->reader = (FdReader){ g_io, fd };
+        v->decoder = NULL;
+        v->decoder_failed = false;
+        v->reads = v->read_us = v->max_read_us = 0;
         v->fd = fd;                     /* last: publishes the slot */
     }
     unlock();
@@ -172,7 +193,53 @@ bool vfile_owns(SceUID fd)
     return false;
 }
 
-/* Header bytes, then silence until the end of the file. */
+typedef struct {
+    VFile *file;
+    u8 *dst;
+    u32 offset;                     /* into the PCM data */
+    u32 len;
+} PcmJob;
+
+/* On the extended stack, k1 = 0, lock held. */
+static int pcm_job(void *arg)
+{
+    PcmJob *job = arg;
+    VFile *v = job->file;
+
+    if (!v->decoder && !v->decoder_failed) {
+        SceOff size = g_io->lseek(v->fd, 0, PSP_SEEK_END);
+        if (size > 0 && size <= 0xFFFFFFFFLL)
+            v->decoder = flac_decoder_open(read_at, &v->reader, (u32)size);
+        if (!v->decoder) {
+            v->decoder_failed = true;
+            LOG_E("cannot open decoder for fd %08X, playing silence", (unsigned)v->fd);
+        }
+    }
+    if (v->decoder)
+        flac_decoder_read_pcm(v->decoder, job->offset, job->dst, job->len);
+    else
+        memset(job->dst, 0, job->len);
+    return 0;
+}
+
+static void read_pcm(VFile *v, u8 *dst, u32 offset, u32 len)
+{
+    u32 start = sceKernelGetSystemTimeLow();
+    PcmJob job = { v, dst, offset, len };
+    if (kstack_run(pcm_job, &job) < 0)
+        memset(dst, 0, len);
+    u32 us = sceKernelGetSystemTimeLow() - start;
+
+    v->reads++;
+    v->read_us += us;
+    if (us > v->max_read_us)
+        v->max_read_us = us;
+    if (us > SLOW_READ_US)
+        LOG_W("slow read: %u ms for %u bytes at %u s", (unsigned)(us / 1000), (unsigned)len,
+              (unsigned)(offset / (v->layout.sample_rate * v->layout.channels * 2)));
+}
+
+/* Header bytes, then the decoded audio. */
 int vfile_read(SceUID fd, void *buf, u32 len)
 {
     lock();
@@ -196,7 +263,8 @@ int vfile_read(SceUID fd, void *buf, u32 len)
             head = n;
         memcpy(out, v->header + pos, head);
     }
-    memset(out + head, 0, n - head);
+    if (n > head)
+        read_pcm(v, out + head, pos + head - v->layout.data_offset, n - head);
     v->pos = pos + n;
 
     unlock();
@@ -236,15 +304,33 @@ int vfile_close(SceUID fd)
 {
     lock();
     VFile *v = find(fd);
-    if (v)
+    FlacDecoder *decoder = NULL;
+    u32 reads = 0, read_us = 0, max_read_us = 0;
+    if (v) {
+        decoder = v->decoder;
+        reads = v->reads;
+        read_us = v->read_us;
+        max_read_us = v->max_read_us;
+        v->decoder = NULL;
         v->fd = FD_FREE;                /* freed before the fd can be reused */
+    }
     unlock();
     if (!v)
         return SCE_KERNEL_ERROR_BADF;
 
+    if (decoder) {
+        FlacDecoderStats st;
+        flac_decoder_stats(decoder, &st);
+        LOG_D("close fd %08X: %u reads, %u/%u ms avg/max, %u seeks, %u file reads",
+              (unsigned)fd, (unsigned)reads, (unsigned)(reads ? read_us / reads / 1000 : 0),
+              (unsigned)(max_read_us / 1000), (unsigned)st.seeks, (unsigned)st.io_reads);
+        flac_decoder_close(decoder);
+    } else {
+        LOG_D("close fd %08X", (unsigned)fd);
+    }
+
     u32 k1 = k1_enter_kernel();
     int ret = g_io->close(fd);
     k1_restore(k1);
-    LOG_D("close fd %08X", (unsigned)fd);
     return ret;
 }

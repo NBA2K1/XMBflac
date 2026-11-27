@@ -8,22 +8,34 @@ CC      ?= cc
 BUILD   := ../build/tests
 SRCDIR  := ../src
 
-SRCS := test_main.c test_path.c test_flac_meta.c test_wav.c \
-        $(SRCDIR)/path.c $(SRCDIR)/flac_meta.c $(SRCDIR)/wav.c
+UNIT_SRCS := test_main.c test_path.c test_flac_meta.c test_wav.c \
+             $(SRCDIR)/path.c $(SRCDIR)/flac_meta.c $(SRCDIR)/wav.c
+
+# Round trip through ffmpeg; skipped without it (see test_decoder.c).
+DECODER_SRCS := test_decoder.c host_mem.c $(SRCDIR)/flac_decoder.c \
+                $(SRCDIR)/drflac_impl.c $(SRCDIR)/flac_meta.c
 
 CFLAGS  := -std=gnu11 -O1 -g -Wall -Wextra -Werror -I$(SRCDIR) \
+           -isystem ../third_party/dr_flac \
            -fsanitize=address,undefined -fno-sanitize-recover=all
+
+HEADERS := $(wildcard *.h) $(wildcard $(SRCDIR)/*.h)
 
 .PHONY: all run clean
 
 all: run
 
-run: $(BUILD)/run_tests
-	$<
+run: $(BUILD)/run_tests $(BUILD)/run_decoder_tests
+	$(BUILD)/run_tests
+	$(BUILD)/run_decoder_tests $(BUILD)
 
-$(BUILD)/run_tests: $(SRCS) $(wildcard *.h) $(wildcard $(SRCDIR)/*.h)
+$(BUILD)/run_tests: $(UNIT_SRCS) $(HEADERS)
 	mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) $(SRCS) -o $@
+	$(CC) $(CFLAGS) $(UNIT_SRCS) -o $@
+
+$(BUILD)/run_decoder_tests: $(DECODER_SRCS) $(HEADERS)
+	mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(DECODER_SRCS) -o $@
 
 clean:
 	rm -rf $(BUILD)

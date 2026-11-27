@@ -3,8 +3,7 @@
  * XMBflac - virtual WAV files.
  *
  * A virtual file is backed by an open FLAC file, and its fd is that file's
- * kernel fd. For now it serves the WAV header followed by silence; decoding
- * comes later.
+ * kernel fd. It serves the WAV header followed by the decoded audio.
  *
  * Every function may be called from any thread, on behalf of user or kernel
  * callers. Buffers passed in must already be validated for the caller.

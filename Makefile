@@ -42,8 +42,9 @@ DIST   := build/dist
 
 # ------------------------------------------------------------------ sources
 
-SRCS_common  := src/main.c src/io_hooks.c src/vfile.c src/hook.c \
-                src/flac_meta.c src/wav.c src/path.c
+SRCS_common  := src/main.c src/io_hooks.c src/vfile.c src/hook.c src/kstack.c \
+                src/mem.c src/flac_meta.c src/flac_decoder.c src/drflac_impl.c \
+                src/wav.c src/path.c
 SRCS_debug   := src/log.c
 SRCS_release :=
 SRCS := $(SRCS_common) $(SRCS_$(VARIANT))
@@ -57,7 +58,8 @@ DEPS := $(OBJS:.o=.d)
 
 CC := psp-gcc
 
-CPPFLAGS := -Isrc -I$(PSPSDK)/include -I$(PSPDEV)/psp/include \
+# dr_flac is a system include: its own warnings are not ours to fix.
+CPPFLAGS := -Isrc -isystem third_party/dr_flac -I$(PSPSDK)/include -I$(PSPDEV)/psp/include \
             -D_PSP_FW_VERSION=660 \
             -DXMBFLAC_VERSION='"$(VERSION)"' -DXMBFLAC_VARIANT='"$(VARIANT)"'
 CPPFLAGS_debug   := -DXMBFLAC_DEBUG
@@ -67,6 +69,9 @@ CPPFLAGS += $(CPPFLAGS_$(VARIANT))
 # -G0 and -fno-pic: required for kernel PRX modules.
 CFLAGS := -std=gnu11 -Os -g -G0 -fno-pic -mno-check-zero-division \
           -Wall -Wextra -Werror
+
+# The decoder is the hot loop: -O2 there, -Os (smaller) everywhere else.
+$(BUILD)/drflac_impl.o $(BUILD)/flac_decoder.o: CFLAGS += -O2
 
 # Kernel module: no newlib. The C runtime functions (memcpy, prnt...) come
 # from SysclibForKernel through libpspkernel; libgcc provides 64-bit helpers.
