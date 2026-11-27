@@ -4,6 +4,7 @@
 #   make VARIANT=release      release build  -> build/release/xmbflac.prx
 #   make variants             both of the above
 #   make dist [VARIANT=...]   installable zip -> build/dist/
+#   make test                 host unit tests (no PSP toolchain needed)
 #   make clean
 #
 # Variants:
@@ -19,10 +20,15 @@ ifeq ($(filter $(VARIANT),debug release),)
 $(error VARIANT must be "debug" or "release", not "$(VARIANT)")
 endif
 
+# Goals that do not need the PSP toolchain.
+HOST_GOALS := test clean
+
 PSPDEV := $(shell psp-config --pspdev-path 2>/dev/null)
 PSPSDK := $(shell psp-config --pspsdk-path 2>/dev/null)
+ifneq ($(filter-out $(HOST_GOALS),$(or $(MAKECMDGOALS),all)),)
 ifeq ($(PSPSDK),)
 $(error psp-config not found: install pspdev and add $$PSPDEV/bin to PATH)
+endif
 endif
 
 # Version shown in the log and in package names: the closest tag, e.g.
@@ -35,12 +41,15 @@ DIST   := build/dist
 
 # ------------------------------------------------------------------ sources
 
-SRCS_common  := src/main.c
+SRCS_common  := src/main.c src/io_hooks.c src/vfile.c src/hook.c \
+                src/flac_meta.c src/wav.c src/path.c
 SRCS_debug   := src/log.c
 SRCS_release :=
 SRCS := $(SRCS_common) $(SRCS_$(VARIANT))
 
-OBJS := $(SRCS:src/%.c=$(BUILD)/%.o) $(BUILD)/exports.o
+ASM  := src/sysctrl_imports.S
+
+OBJS := $(SRCS:src/%.c=$(BUILD)/%.o) $(ASM:src/%.S=$(BUILD)/%.o) $(BUILD)/exports.o
 DEPS := $(OBJS:.o=.d)
 
 # -------------------------------------------------------------------- flags
@@ -66,7 +75,7 @@ LDLIBS  := -lpspmodinfo -lpspsdk -lpspkernel -lgcc
 
 # -------------------------------------------------------------------- rules
 
-.PHONY: all variants dist clean FORCE
+.PHONY: all variants dist test clean FORCE
 .DELETE_ON_ERROR:
 
 all: $(BUILD)/$(TARGET).prx
@@ -85,14 +94,17 @@ $(BUILD)/flags.stamp: FORCE | $(BUILD)
 $(BUILD)/%.o: src/%.c $(BUILD)/flags.stamp | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 
+$(BUILD)/%.o: src/%.S $(BUILD)/flags.stamp | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
+
 $(BUILD)/exports.c: src/exports.exp | $(BUILD)
 	psp-build-exports -b $< > $@
 
 $(BUILD)/exports.o: $(BUILD)/exports.c $(BUILD)/flags.stamp
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
-# psp-fixup-imports fails on a module that imports nothing (the current
-# release build), so it only runs when there is an import stub section.
+# psp-fixup-imports fails on a module that imports nothing, so it only runs
+# when there is an import stub section.
 $(BUILD)/$(TARGET).elf: $(OBJS)
 	$(CC) $(LDFLAGS) $(OBJS) $(LDLIBS) -o $@
 	if psp-size -A $@ | awk '$$1 == ".lib.stub" { f = 1 } END { exit !f }'; then \
@@ -113,6 +125,9 @@ dist: $(BUILD)/$(TARGET).prx
 	cd $(DIST)/$(PKG) && zip -qr ../$(PKG).zip SEPLUGINS
 	rm -rf $(DIST)/$(PKG)
 	@echo "package: $(DIST)/$(PKG).zip"
+
+test:
+	$(MAKE) -C tests
 
 clean:
 	rm -rf build

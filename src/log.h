@@ -57,10 +57,18 @@ static inline void log_init(const char *module_path)
 
 static inline void log_shutdown(void) {}
 
-#define LOG_E(...) ((void)0)
-#define LOG_W(...) ((void)0)
-#define LOG_I(...) ((void)0)
-#define LOG_D(...) ((void)0)
+/* The arguments are compiled but never evaluated: they still count as used
+ * and keep their format checking. */
+static inline __attribute__((format(printf, 1, 2))) void log_discard(const char *fmt, ...)
+{
+    (void)fmt;
+}
+
+#define LOG_DISCARD(...) do { if (0) log_discard(__VA_ARGS__); } while (0)
+#define LOG_E(...) LOG_DISCARD(__VA_ARGS__)
+#define LOG_W(...) LOG_DISCARD(__VA_ARGS__)
+#define LOG_I(...) LOG_DISCARD(__VA_ARGS__)
+#define LOG_D(...) LOG_DISCARD(__VA_ARGS__)
 
 #endif /* XMBFLAC_DEBUG */
 

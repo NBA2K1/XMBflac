@@ -1,14 +1,14 @@
 /*
  * XMBflac - FLAC playback for the PSP XMB music player (ARK-4 VSH plugin).
  *
- * Module entry points. At this stage the plugin only starts the debug logger
- * and records that it was loaded; release builds do nothing at all.
+ * Module entry points: start the debug logger and install the I/O hooks.
  */
 #define LOG_TAG "main"
 
 #include <pspkernel.h>
 #include <string.h>
 
+#include "io_hooks.h"
 #include "log.h"
 
 /* Both are normally provided by the Makefile. */
@@ -39,6 +39,9 @@ int module_start(SceSize args, void *argp)
     LOG_I("XMBflac %s (%s) loaded from %s", XMBFLAC_VERSION, XMBFLAC_VARIANT,
           path ? path : "<unknown>");
 
+    /* On failure the plugin stays loaded but inert: never fail the VSH. */
+    if (io_hooks_install() < 0)
+        LOG_E("I/O hooks not installed, FLAC files will not be shown");
     return 0;
 }
 
@@ -47,6 +50,7 @@ int module_stop(SceSize args, void *argp)
     (void)args;
     (void)argp;
 
+    /* The VSH never unloads plugins. The hooks are not removed. */
     LOG_I("stopping");
     log_shutdown();
     return 0;

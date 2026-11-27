@@ -1,0 +1,40 @@
+/*
+ * XMBflac - file name mapping between real FLAC files and the virtual WAV
+ * files the XMB sees. Pure code, no system calls.
+ */
+#ifndef XMBFLAC_PATH_H
+#define XMBFLAC_PATH_H
+
+#include <stdbool.h>
+#include <stddef.h>
+
+#define PATH_MAX_LEN 256    /* bytes, NUL included */
+
+/*
+ * "ms0:/MUSIC/a.wav" -> "ms0:/MUSIC/a.flac". Only paths on the Memory Stick
+ * (ms0:) or PSP Go internal storage (ef0:) that end in ".wav", in any case.
+ * Returns false, leaving `out` unspecified, for any other path or if the
+ * result does not fit.
+ */
+bool path_wav_to_flac(const char *path, char *out, size_t out_size);
+
+/* "dir" + "name" -> "dir/name". Returns false if it does not fit. */
+bool path_join(const char *dir, const char *name, char *out, size_t out_size);
+
+/* Whether a file name ends in ".flac", in any case. */
+bool name_is_flac(const char *name);
+
+/*
+ * In place: "a.flac" -> "a.wav", keeping the case of the extension
+ * ("A.FLAC" -> "A.WAV"). Returns false if the name does not end in ".flac".
+ */
+bool name_flac_to_wav(char *name);
+
+/*
+ * In place, for the FAT 8.3 short name of a directory entry:
+ * "SONG~1.FLA" -> "SONG~1.WAV". `size` bounds the buffer. Returns false if
+ * the name does not end in ".FLA".
+ */
+bool short_name_flac_to_wav(char *name, size_t size);
+
+#endif /* XMBFLAC_PATH_H */

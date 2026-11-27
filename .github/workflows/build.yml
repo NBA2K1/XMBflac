@@ -1,5 +1,6 @@
-# Builds the debug and release plugins on every push and pull request, and
-# publishes both as a GitHub release when a version tag (v*) is pushed.
+# Runs the host tests and builds the debug and release plugins on every push
+# and pull request, and publishes both as a GitHub release when a version tag
+# (v*) is pushed.
 name: Build
 
 on:
@@ -17,6 +18,16 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  test:
+    name: Host tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Run tests
+        run: make test
+
   build:
     name: Build (${{ matrix.variant }})
     runs-on: ubuntu-latest
@@ -59,7 +70,7 @@ jobs:
   release:
     name: Publish release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [test, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
