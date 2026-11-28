@@ -4,8 +4,8 @@ FLAC playback for the PSP XMB music player, as a plugin for the ARK-4 custom
 firmware (PSP firmware 6.60/6.61).
 
 > **Status:** work in progress. FLAC files show up in *Music → Memory Stick*
-> with their title, artist, album, cover art, real duration, play
-> with pause and seeking.
+> with their title, artist, album, cover art, real duration, FLAC
+> codec label, and play with pause and seeking.
 
 ## How it works
 
@@ -49,6 +49,16 @@ cover always sits at the same place in the virtual WAV, in a 2.5 MiB slot
 inside a `JUNK` chunk: the embedded JPEG (preferably the front cover),
 followed by zeros, which the XMB does not read past the image's end.
 Baseline JPEGs only.
+
+### Codec label
+
+In *Information* (△) a FLAC track says "FLAC 16 bits 2 ch." instead of
+"PCM linear …", and the track list shows a FLAC icon. The plugin keeps the
+names of the FLAC files it lists in a table the patched XMB code looks up.
+
+The icon is XMBflac's own ([`tools/flac_icon.py`](tools/flac_icon.py)):
+while the XMB reads its `music_browser_plugin.rco`, the plugin serves it in
+place of an image nothing uses. Nothing is written to flash0.
 
 Each group of patches first checks that the XMB's original instructions
 are the expected ones, and changes nothing otherwise. They are made for
@@ -120,12 +130,15 @@ make test               # host unit tests (no PSP toolchain needed)
 | `src/wav.c` | Virtual WAV layout and header, with the tags |
 | `src/path.c` | `.flac` ↔ `.wav` name mapping |
 | `src/hook.c` | Inline function hooks |
-| `src/xmb_patch.c`, `src/xmb_cover.c` | Checked XMB patches, applied as its modules load |
+| `src/xmb_patch.c`, `src/xmb_cover.c`, `src/xmb_codec.c` | Checked XMB patches, applied as its modules load |
+| `src/flac_names.c` | The set of FLAC names the codec label patches look up |
+| `src/rco_icon.c`, `src/flac_icon_data.c` | The FLAC icon, served inside the XMB's resource file |
+| `tools/flac_icon.py`, `tools/rlz.py` | Draw and compress the FLAC icon (Python 3 and Pillow) |
 | `src/xmb_tramp.c`, `src/mips.h` | Trampoline code for the patches, and a small MIPS encoder |
 | `src/cover.c`, `src/jpeg.c` | The cover slot: JPEG checks and layout |
 | `src/log.c` | Debug logger |
 | `src/sysctrl.h`, `src/sysctrl_imports.S` | The ARK-4 functions used |
-| `tests/` | Host tests for the code that does not call the PSP firmware; the decoder tests need `ffmpeg` |
+| `tests/` | Host tests for the code that does not call the PSP firmware, with a small MIPS interpreter for the trampolines; the decoder tests need `ffmpeg` |
 | `third_party/dr_flac/` | dr_flac 0.13.5, public domain or MIT-0 |
 
 ## License

@@ -9,8 +9,9 @@ BUILD   := ../build/tests
 SRCDIR  := ../src
 
 UNIT_SRCS := test_main.c test_path.c test_flac_meta.c test_wav.c test_cover.c test_xmb.c \
-             $(SRCDIR)/path.c $(SRCDIR)/flac_meta.c $(SRCDIR)/wav.c $(SRCDIR)/jpeg.c \
-             $(SRCDIR)/cover.c $(SRCDIR)/xmb_tramp.c
+             mips_sim.c $(SRCDIR)/path.c $(SRCDIR)/flac_meta.c $(SRCDIR)/wav.c \
+             $(SRCDIR)/jpeg.c $(SRCDIR)/cover.c $(SRCDIR)/xmb_tramp.c $(SRCDIR)/flac_names.c \
+             $(SRCDIR)/rco_icon.c $(SRCDIR)/flac_icon_data.c
 
 # Round trip through ffmpeg; skipped without it (see test_decoder.c).
 DECODER_SRCS := test_decoder.c host_mem.c $(SRCDIR)/flac_decoder.c \

@@ -23,8 +23,10 @@
 #include "kernel_util.h"
 #include "log.h"
 #include "path.h"
+#include "rco_icon.h"
 #include "sysctrl.h"
 #include "vfile.h"
+#include "xmb_codec.h"
 
 #define WRITE_FLAGS (PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC | PSP_O_APPEND)
 
@@ -144,6 +146,7 @@ static int hk_dread(SceUID fd, SceIoDirent *entry)
     entry->d_stat.st_size = layout.file_size;
     name_flac_to_wav(entry->d_name);
     rename_private(entry);
+    xmb_codec_add_name(entry->d_name);
     return ret;
 }
 
@@ -170,11 +173,90 @@ static int hk_getstat(const char *path, SceIoStat *stat)
     return 0;
 }
 
+/* ------------------------------------------------------- resource file */
+
+/*
+ * The XMB's music resource file, read with the FLAC icon in place of an
+ * unused image (rco_icon.h). Its fds are tracked so reads can be patched;
+ * scePaf reads it with plain lseek and read.
+ */
+#define RCO_FDS 2
+#define RCO_FREE (-1)
+
+static volatile SceUID g_rco_fds[RCO_FDS] = { [0 ... RCO_FDS - 1] = RCO_FREE };
+static int g_rco_state;                 /* 0 unchecked, 1 matches, -1 does not */
+
+/* k1 = 0. Whether the freshly opened file is the expected one; leaves it
+ * at offset 0. Checked once. */
+static bool rco_check(SceUID fd)
+{
+    if (g_rco_state == 0) {
+        u8 slot[RCO_ICON_SLOT_SIZE];
+        bool ok = g_io.lseek(fd, 0, PSP_SEEK_END) == RCO_ICON_FILE_SIZE &&
+                  g_io.lseek(fd, RCO_ICON_SLOT_OFFSET, PSP_SEEK_SET) == RCO_ICON_SLOT_OFFSET &&
+                  g_io.read(fd, slot, sizeof(slot)) == (int)sizeof(slot) &&
+                  rco_icon_crc32(slot, sizeof(slot)) == RCO_ICON_SLOT_CRC;
+        g_io.lseek(fd, 0, PSP_SEEK_SET);
+        g_rco_state = ok ? 1 : -1;
+        if (ok)
+            LOG_I("FLAC icon: serving it in %s", RCO_ICON_PATH);
+        else
+            LOG_W("FLAC icon: %s is not the expected one, leaving it alone", RCO_ICON_PATH);
+    }
+    return g_rco_state > 0;
+}
+
+/* Replaces the first slot holding `from` with `to`. */
+static void rco_swap(SceUID from, SceUID to)
+{
+    int intr = sceKernelCpuSuspendIntr();
+    for (int i = 0; i < RCO_FDS; i++) {
+        if (g_rco_fds[i] == from) {
+            g_rco_fds[i] = to;
+            break;
+        }
+    }
+    sceKernelCpuResumeIntr(intr);
+}
+
+static bool rco_owns(SceUID fd)
+{
+    for (int i = 0; i < RCO_FDS; i++)
+        if (g_rco_fds[i] == fd && fd >= 0)
+            return true;
+    return false;
+}
+
+/* After a successful open of `path`. */
+static void rco_opened(SceUID fd, const char *path)
+{
+    if (!rco_icon_is_path(path))
+        return;
+    u32 k1 = k1_enter_kernel();
+    bool ok = rco_check(fd);
+    k1_restore(k1);
+    if (ok)
+        rco_swap(RCO_FREE, fd);
+}
+
+static int rco_read(SceUID fd, void *buf, SceSize len)
+{
+    u32 k1 = k1_enter_kernel();
+    SceOff pos = g_io.lseek(fd, 0, PSP_SEEK_CUR);
+    k1_restore(k1);
+    int ret = g_io.read(fd, buf, len);
+    if (ret > 0 && pos >= 0 && caller_may_access(buf, ret))
+        rco_icon_apply((u64)pos, buf, ret);
+    return ret;
+}
+
 /* --------------------------------------------------------------- files */
 
 static SceUID hk_open(const char *path, int flags, SceMode mode)
 {
     SceUID fd = g_io.open(path, flags, mode);
+    if (fd >= 0 && !(flags & WRITE_FLAGS) && caller_may_access(path, 1))
+        rco_opened(fd, path);
     if (fd >= 0 || (flags & WRITE_FLAGS) || !caller_may_access(path, 1))
         return fd;
 
@@ -188,11 +270,17 @@ static SceUID hk_open(const char *path, int flags, SceMode mode)
 
 static int hk_close(SceUID fd)
 {
-    return vfile_owns(fd) ? vfile_close(fd) : g_io.close(fd);
+    if (vfile_owns(fd))
+        return vfile_close(fd);
+    if (rco_owns(fd))
+        rco_swap(fd, RCO_FREE);
+    return g_io.close(fd);
 }
 
 static int hk_read(SceUID fd, void *buf, SceSize len)
 {
+    if (rco_owns(fd))
+        return rco_read(fd, buf, len);
     if (!vfile_owns(fd))
         return g_io.read(fd, buf, len);
     if (!caller_may_access(buf, len))

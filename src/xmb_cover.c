@@ -18,9 +18,6 @@
 #include "xmb_patch.h"
 #include "xmb_tramp.h"
 
-#define MOD_CONTENT_BROWSER "content_browser_module"
-#define MOD_MUSIC_BROWSER   "music_browser_module"
-
 /* --------------------------------------------------------- image limit */
 
 /*
@@ -161,16 +158,11 @@ static void patch_track_cover(SceModule *mod)
 
 void xmb_cover_on_module_start(SceModule *mod)
 {
-    if (strcmp(mod->modname, MOD_CONTENT_BROWSER) == 0) {
+    if (strcmp(mod->modname, XMB_CONTENT_BROWSER) == 0) {
         patch_image_limit(mod, k_limit_content_browser);
-    } else if (strcmp(mod->modname, MOD_MUSIC_BROWSER) == 0) {
-        LOG_D("%s at %08X", mod->modname, (unsigned)mod->text_addr);
-        patch_code_reset();             /* the previous instance is gone */
+    } else if (strcmp(mod->modname, XMB_MUSIC_BROWSER) == 0) {
         patch_image_limit(mod, k_limit_music_browser);
         patch_folder_cover(mod);
         patch_track_cover(mod);
-    } else {
-        return;
     }
-    patch_commit();
 }

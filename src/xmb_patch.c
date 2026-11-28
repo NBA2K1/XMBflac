@@ -10,11 +10,12 @@
 
 #include "log.h"
 #include "sysctrl.h"
+#include "xmb_codec.h"
 #include "xmb_cover.h"
 #include "xmb_patch.h"
 
 #define PARTITION_USER  2
-#define CODE_ARENA_SIZE 1024        /* bytes of trampoline code */
+#define CODE_ARENA_SIZE 2048        /* bytes of trampoline code */
 
 static STMOD_HANDLER g_previous_handler;
 static u32 *g_code;
@@ -77,7 +78,16 @@ void patch_commit(void)
 
 static int on_module_start(SceModule *mod)
 {
-    xmb_cover_on_module_start(mod);
+    bool music = strcmp(mod->modname, XMB_MUSIC_BROWSER) == 0;
+    if (music || strcmp(mod->modname, XMB_CONTENT_BROWSER) == 0) {
+        if (music) {
+            LOG_D("%s at %08X", mod->modname, (unsigned)mod->text_addr);
+            patch_code_reset();         /* the previous instance is gone */
+        }
+        xmb_cover_on_module_start(mod);
+        xmb_codec_on_module_start(mod);
+        patch_commit();
+    }
     return g_previous_handler ? g_previous_handler(mod) : 0;
 }
 

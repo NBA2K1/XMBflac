@@ -11,6 +11,9 @@
 *.prx
 *.SFO
 
+# Python caches of the tools
+__pycache__/
+
 # Editors and OS
 .vscode/
 .idea/

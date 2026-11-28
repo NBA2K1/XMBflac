@@ -19,7 +19,8 @@
 
 #include <psploadcore.h>
 
-/* From the module start handler: patches the modules this feature needs. */
+/* From the module start handler, for the XMB modules (see xmb_patch.h):
+ * patches those this feature needs. */
 void xmb_cover_on_module_start(SceModule *mod);
 
 #endif /* XMBFLAC_XMB_COVER_H */

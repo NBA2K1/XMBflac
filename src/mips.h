@@ -11,9 +11,9 @@
 enum {
     R_ZERO = 0, R_V0 = 2, R_V1 = 3,
     R_A0 = 4, R_A1 = 5, R_A2 = 6, R_A3 = 7,
-    R_T0 = 8, R_T1 = 9, R_T2 = 10,
-    R_S0 = 16, R_S1 = 17, R_S5 = 21,
-    R_SP = 29, R_RA = 31,
+    R_T0 = 8, R_T1 = 9, R_T2 = 10, R_T3 = 11, R_T4 = 12, R_T5 = 13,
+    R_S0 = 16, R_S1 = 17, R_S2 = 18, R_S3 = 19, R_S5 = 21,
+    R_SP = 29, R_S8 = 30, R_RA = 31,
 };
 
 #define MIPS_I(op, rs, rt, imm) \
@@ -25,11 +25,22 @@ enum {
 #define NOP                     0x00000000u
 #define ADDIU(rt, rs, imm)      MIPS_I(0x09, rs, rt, imm)
 #define LI(rt, imm)             ADDIU(rt, R_ZERO, imm)      /* 16-bit signed */
+#define SLTI(rt, rs, imm)       MIPS_I(0x0A, rs, rt, imm)
+#define SLTIU(rt, rs, imm)      MIPS_I(0x0B, rs, rt, imm)
+#define ANDI(rt, rs, imm)       MIPS_I(0x0C, rs, rt, imm)
 #define ORI(rt, rs, imm)        MIPS_I(0x0D, rs, rt, imm)
 #define LUI(rt, imm)            MIPS_I(0x0F, 0, rt, imm)
 #define LW(rt, off, base)       MIPS_I(0x23, base, rt, off)
+#define LHU(rt, off, base)      MIPS_I(0x25, base, rt, off)
+#define SH(rt, off, base)       MIPS_I(0x29, base, rt, off)
 #define SW(rt, off, base)       MIPS_I(0x2B, base, rt, off)
-#define MOVE(rd, rs)            MIPS_R(rs, R_ZERO, rd, 0x21) /* addu rd, rs, zero */
+#define SLL(rd, rt, sa)         (MIPS_R(0, rt, rd, 0x00) | ((uint32_t)(sa) << 6))
+#define ADDU(rd, rs, rt)        MIPS_R(rs, rt, rd, 0x21)
+#define OR(rd, rs, rt)          MIPS_R(rs, rt, rd, 0x25)
+#define XOR(rd, rs, rt)         MIPS_R(rs, rt, rd, 0x26)
+#define MULTU(rs, rt)           MIPS_R(rs, rt, 0, 0x19)
+#define MFLO(rd)                MIPS_R(0, 0, rd, 0x12)
+#define MOVE(rd, rs)            ADDU(rd, rs, R_ZERO)
 #define JR(rs)                  MIPS_R(rs, 0, 0, 0x08)
 
 /* Jumps within the current 256 MiB region. */
@@ -40,6 +51,13 @@ enum {
 #define BEQ(rs, rt, words)      MIPS_I(0x04, rs, rt, words)
 #define BNE(rs, rt, words)      MIPS_I(0x05, rs, rt, words)
 #define BEQZ(rs, words)         BEQ(rs, R_ZERO, words)
+#define BNEZ(rs, words)         BNE(rs, R_ZERO, words)
+#define B(words)                BEQ(R_ZERO, R_ZERO, words)
+#define BAL(words)              MIPS_I(0x01, 0, 0x11, words)    /* bgezal zero */
+
+/* The lui and the signed low part that make up `addr` (lui + addiu/lw). */
+#define MIPS_HI(addr)           ((((uint32_t)(addr)) + 0x8000u) >> 16)
+#define MIPS_LO(addr)           ((uint32_t)(addr) & 0xFFFFu)
 
 /* Field access, for checking and decoding existing code. */
 #define MIPS_OP(insn)           ((uint32_t)(insn) >> 26)
@@ -64,12 +82,16 @@ static inline int mips_can_jump(uint32_t from, uint32_t to)
 }
 
 /*
- * Writes instructions into a buffer, with forward branches resolved by
- * label so offsets are never counted by hand:
+ * Writes instructions into a buffer, with branches resolved by label so
+ * offsets are never counted by hand:
  *
- *   uint32_t skip = mips_emit(&a, BEQZ(R_A0, 0));   // target unknown yet
+ *   uint32_t skip = mips_emit(&a, BEQZ(R_A0, 0));   // forward: target unknown
  *   ...
  *   mips_bind(&a, skip);                            // branches here
+ *
+ *   uint32_t loop = mips_here(&a);                  // backward
+ *   ...
+ *   mips_emit_to(&a, BNEZ(R_T0, 0), loop);
  */
 typedef struct {
     uint32_t *code;
@@ -95,6 +117,19 @@ static inline uint32_t mips_emit(MipsAsm *a, uint32_t insn)
     }
     a->code[a->count] = insn;
     return a->count++;
+}
+
+/* Index of the next instruction, as a backward branch target. */
+static inline uint32_t mips_here(const MipsAsm *a)
+{
+    return a->count;
+}
+
+/* Appends the branch `insn` aimed at index `target`. */
+static inline uint32_t mips_emit_to(MipsAsm *a, uint32_t insn, uint32_t target)
+{
+    uint32_t offset = target - (a->count + 1);
+    return mips_emit(a, (insn & 0xFFFF0000u) | (offset & 0xFFFFu));
 }
 
 /* Points the branch at index `branch` to the next instruction emitted. */

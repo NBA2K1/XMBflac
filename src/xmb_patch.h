@@ -18,6 +18,9 @@
 #include <psptypes.h>
 #include <stdbool.h>
 
+#define XMB_CONTENT_BROWSER "content_browser_module"
+#define XMB_MUSIC_BROWSER   "music_browser_module"
+
 /* An instruction (or data word) a feature expects at text_addr + offset. */
 typedef struct {
     u32 offset;
@@ -34,8 +37,8 @@ void patch_write(const SceModule *mod, u32 offset, u32 value);
 
 /*
  * Space for `words` instructions of trampoline code, in user memory (the
- * XMB runs in user mode). The space is reused every time the module that
- * owns it loads again: call patch_code_reset() first. NULL if exhausted.
+ * XMB runs in user mode). All of it belongs to music_browser, and is reused
+ * every time it loads again. NULL if exhausted.
  */
 u32 *patch_code_alloc(u32 words);
 void patch_code_reset(void);
