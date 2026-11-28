@@ -3,13 +3,12 @@
 FLAC playback for the PSP XMB music player, as a plugin for the ARK-4 custom
 firmware (PSP firmware 6.60/6.61).
 
-> **Status:** work in progress. FLAC files show up in *Music → Memory Stick*
-> with their title, artist, album, cover art, real duration, FLAC
-> codec label, and play with pause and seeking.
+FLAC files show up in *Music → Memory Stick* like any other track, with
+their title, artist, album, cover art, real duration, FLAC codec label, and play with pause and seeking.
 
 <p>
-  <img src="docs/screenshots/track-list.png" alt="FLAC tracks in the XMB music list, with their covers and the FLAC icon" width="480">
-  <img src="docs/screenshots/now-playing.png" alt="A FLAC track playing, with its cover and the FLAC icon" width="480">
+  <img src="docs/screenshots/track-list.png" alt="FLAC tracks in the XMB music list, with their covers and the FLAC icon" width="49%">
+  <img src="docs/screenshots/now-playing.png" alt="A FLAC track playing, with its cover and the FLAC icon" width="49%">
 </p>
 
 ## How it works
