@@ -7,6 +7,11 @@ firmware (PSP firmware 6.60/6.61).
 > with their title, artist, album, cover art, real duration, FLAC
 > codec label, and play with pause and seeking.
 
+<p>
+  <img src="docs/screenshots/track-list.png" alt="FLAC tracks in the XMB music list, with their covers and the FLAC icon" width="480">
+  <img src="docs/screenshots/now-playing.png" alt="A FLAC track playing, with its cover and the FLAC icon" width="480">
+</p>
+
 ## How it works
 
 The XMB cannot decode FLAC, but it can play PCM WAV. XMBflac makes every
