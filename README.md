@@ -48,7 +48,6 @@ Because the XMB does not say which file it wants the folder cover of, the
 cover always sits at the same place in the virtual WAV, in a 2.5 MiB slot
 inside a `JUNK` chunk: the embedded JPEG (preferably the front cover),
 followed by zeros, which the XMB does not read past the image's end.
-Baseline JPEGs only.
 
 ### Codec label
 

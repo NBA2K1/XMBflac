@@ -13,7 +13,7 @@
 typedef struct {
     uint16_t width;
     uint16_t height;
-    bool baseline;                  /* sequential Huffman (SOF0/SOF1) */
+    bool huffman_dct;               /* SOF0-2: baseline, extended or progressive */
 } JpegInfo;
 
 /*

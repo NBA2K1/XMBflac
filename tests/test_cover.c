@@ -52,12 +52,16 @@ static void probe(void)
     CHECK(jpeg_probe(mem_read, &m, 0, m.size, &info));
     CHECK_EQ(info.width, 1500);
     CHECK_EQ(info.height, 1400);
-    CHECK(info.baseline);
+    CHECK(info.huffman_dct);
     free(m.data);
 
     m = fake_jpeg(0xC2, 300, 300, 10);                  /* progressive */
     CHECK(jpeg_probe(mem_read, &m, 0, m.size, &info));
-    CHECK(!info.baseline);
+    CHECK(info.huffman_dct);
+    free(m.data);
+    m = fake_jpeg(0xC9, 300, 300, 10);                  /* arithmetic coding */
+    CHECK(jpeg_probe(mem_read, &m, 0, m.size, &info));
+    CHECK(!info.huffman_dct);
     m.data[1] = 0xD9;                                   /* no SOI */
     CHECK(!jpeg_probe(mem_read, &m, 0, m.size, &info));
     free(m.data);
@@ -84,7 +88,11 @@ static void prepare(void)
     free(m.data);
     m = fake_jpeg(0xC2, 600, 600, 10);
     pic.length = m.size;
-    CHECK(!cover_prepare(mem_read, &m, &pic, COVER_LEAD + 10000, &c));      /* progressive */
+    CHECK(cover_prepare(mem_read, &m, &pic, COVER_LEAD + 10000, &c));       /* progressive */
+    free(m.data);
+    m = fake_jpeg(0xC3, 600, 600, 10);
+    pic.length = m.size;
+    CHECK(!cover_prepare(mem_read, &m, &pic, COVER_LEAD + 10000, &c));      /* lossless */
     free(m.data);
 }
 

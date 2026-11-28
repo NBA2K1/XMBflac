@@ -38,7 +38,7 @@ bool jpeg_probe(FlacReadFn read, void *ctx, uint32_t offset, uint32_t len, JpegI
         if (is_sof(m)) {
             info->height = (uint16_t)(((uint32_t)b[5] << 8) | b[6]);
             info->width = (uint16_t)(((uint32_t)b[7] << 8) | b[8]);
-            info->baseline = m == 0xC0 || m == 0xC1;
+            info->huffman_dct = m <= 0xC2;
             return true;
         }
         if (seg < 2)

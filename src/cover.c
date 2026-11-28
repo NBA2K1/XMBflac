@@ -19,7 +19,7 @@ bool cover_prepare(FlacReadFn read, void *ctx, const FlacPicture *picture,
         return false;
     if (!jpeg_probe(read, ctx, picture->offset, picture->length, &jpeg))
         return false;
-    if (!jpeg.baseline || jpeg.width == 0 || jpeg.height == 0 ||
+    if (!jpeg.huffman_dct || jpeg.width == 0 || jpeg.height == 0 ||
         jpeg.width > COVER_MAX_DIM || jpeg.height > COVER_MAX_DIM)
         return false;
 

@@ -35,7 +35,8 @@ typedef struct {
 } Cover;
 
 /*
- * Checks that the picture can be shown: a baseline JPEG of at most
+ * Checks that the picture can be shown: a Huffman-coded DCT JPEG
+ * (baseline or progressive, as the XMB decodes them) of at most
  * COVER_MAX_DIM pixels a side that fits in `slot_size`. Reads the
  * JPEG's headers. Leaves `cover->length` at 0 if not.
  */
