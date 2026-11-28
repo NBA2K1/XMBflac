@@ -49,6 +49,10 @@ cover always sits at the same place in the virtual WAV, in a 2.5 MiB slot
 inside a `JUNK` chunk: the embedded JPEG (preferably the front cover),
 followed by zeros, which the XMB does not read past the image's end.
 
+The XMB decodes covers in software, in a time that grows with the JPEG's
+size: about 1.5 s for a 2.4 MB store cover, 0.15 s for a 90 KB one.
+Embedding smaller covers in the FLAC files makes them load faster.
+
 ### Codec label
 
 In *Information* (△) a FLAC track says "FLAC 16 bits 2 ch." instead of
