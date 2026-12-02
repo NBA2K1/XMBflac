@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- A FLAC track's Information shows the bits per sample and channels of the
+  file itself (for example "FLAC 24 bits 2 ch.") instead of always 16 bits.
+  Playback is still 16-bit, as the PSP's audio output is.
+
 ## [1.0.1] - 2026-12-02
 
 ### Fixed
