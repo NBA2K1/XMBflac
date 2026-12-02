@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-02
+
+### Fixed
+
+- Playback no longer stutters with the screen off: while a FLAC track plays,
+  the CPU is kept at 133 MHz instead of dropping to 36 MHz
+  ([#1](https://github.com/anxoCastro/XMBflac/issues/1)).
+
 ## [1.0.0] - 2026-11-28
 
 First release.
@@ -23,5 +31,6 @@ First release.
   and while playing, up to 1536×1536, including progressive JPEGs.
 - FLAC tracks are labelled with the FLAC codec in the XMB.
 
-[Unreleased]: https://github.com/anxoCastro/XMBflac/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/anxoCastro/XMBflac/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/anxoCastro/XMBflac/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/anxoCastro/XMBflac/releases/tag/v1.0.0
