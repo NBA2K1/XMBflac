@@ -42,7 +42,7 @@ DIST   := build/dist
 
 # ------------------------------------------------------------------ sources
 
-SRCS_common  := src/main.c src/io_hooks.c src/vfile.c src/hook.c src/kstack.c \
+SRCS_common  := src/main.c src/io_hooks.c src/vfile.c src/cpu_clock.c src/hook.c src/kstack.c \
                 src/mem.c src/flac_meta.c src/flac_decoder.c src/drflac_impl.c \
                 src/wav.c src/path.c src/jpeg.c src/cover.c src/xmb_patch.c src/xmb_cover.c \
                 src/xmb_tramp.c src/xmb_codec.c src/flac_names.c \
@@ -79,7 +79,7 @@ $(BUILD)/drflac_impl.o $(BUILD)/flac_decoder.o: CFLAGS += -O2
 # from SysclibForKernel through libpspkernel; libgcc provides 64-bit helpers.
 LDFLAGS := -L$(PSPSDK)/lib -L$(PSPDEV)/psp/lib -nostartfiles -nostdlib \
            -Wl,-q,-T$(PSPSDK)/lib/linkfile.prx -Wl,-zmax-page-size=128
-LDLIBS  := -lpspmodinfo -lpspsdk -lpspkernel -lgcc
+LDLIBS  := -lpsppower_driver -lpspmodinfo -lpspsdk -lpspkernel -lgcc
 
 # -------------------------------------------------------------------- rules
 

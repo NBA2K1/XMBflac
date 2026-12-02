@@ -25,6 +25,7 @@
 #include <string.h>
 
 #include "cover.h"
+#include "cpu_clock.h"
 #include "flac_decoder.h"
 #include "flac_meta.h"
 #include "kernel_util.h"
@@ -255,6 +256,13 @@ typedef struct {
     u32 len;
 } PcmJob;
 
+/* Decoder step hook: on the extended stack, k1 = 0, lock held. */
+static void clock_step(void *arg)
+{
+    (void)arg;
+    cpu_clock_hold();
+}
+
 /* On the extended stack, k1 = 0, lock held. */
 static int pcm_job(void *arg)
 {
@@ -265,7 +273,11 @@ static int pcm_job(void *arg)
         SceOff size = g_io->lseek(v->fd, 0, PSP_SEEK_END);
         if (size > 0 && size <= 0xFFFFFFFFLL)
             v->decoder = flac_decoder_open(read_at, &v->reader, (u32)size);
-        if (!v->decoder) {
+        if (v->decoder) {
+            /* Checked before every decoding step: the screen may turn
+             * off, and the clock drop, in the middle of a read. */
+            flac_decoder_set_step_hook(v->decoder, clock_step, NULL);
+        } else {
             v->decoder_failed = true;
             LOG_E("cannot open decoder for fd %08X, playing silence", (unsigned)v->fd);
         }
@@ -292,8 +304,10 @@ static void read_pcm(VFile *v, u8 *dst, u32 offset, u32 len)
     if (us > v->max_read_us)
         v->max_read_us = us;
     if (sequential && us > SLOW_READ_US)
-        LOG_W("slow read: %u ms for %u bytes at %u s", (unsigned)(us / 1000), (unsigned)len,
-              (unsigned)(offset / (v->layout.sample_rate * v->layout.channels * 2)));
+        LOG_W("slow read: %u ms for %u bytes at %u s, CPU at %d MHz", (unsigned)(us / 1000),
+              (unsigned)len,
+              (unsigned)(offset / (v->layout.sample_rate * v->layout.channels * 2)),
+              cpu_clock_mhz());
 }
 
 /* ------------------------------------------------------------ cover read */
@@ -446,6 +460,14 @@ int vfile_close(SceUID fd)
         read_us = v->read_us;
         max_read_us = v->max_read_us;
         v->decoder = NULL;
+        bool decoding = false;
+        for (int i = 0; i < VFILE_MAX; i++)
+            decoding |= g_files[i].decoder != NULL;
+        if (decoder && !decoding) {     /* the last one: playback is over */
+            u32 k1 = k1_enter_kernel();
+            cpu_clock_release();
+            k1_restore(k1);
+        }
         read_ahead_release(v);
         v->fd = FD_FREE;                /* freed before the fd can be reused */
     }
