@@ -84,6 +84,24 @@ jobs:
       contents: write
 
     steps:
+      - name: Check out
+        uses: actions/checkout@v5
+
+      # The release notes are the tag's section of CHANGELOG.md; fail if it
+      # has none, rather than publish a release without notes.
+      - name: Extract release notes
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '
+            /^## \[/ { p = index($0, "## [" v "]") == 1; next }
+            /^\[.*\]: / { p = 0 }
+            p
+          ' CHANGELOG.md > notes.md
+          grep -q '[^[:space:]]' notes.md || {
+            echo "::error::CHANGELOG.md has no entry for $version"
+            exit 1
+          }
+
       - name: Download packages
         uses: actions/download-artifact@v4
         with:
@@ -97,5 +115,5 @@ jobs:
           gh release create "$GITHUB_REF_NAME" dist/*.zip \
             --repo "$GITHUB_REPOSITORY" \
             --title "XMBflac $GITHUB_REF_NAME" \
-            --generate-notes \
+            --notes-file notes.md \
             --verify-tag
